@@ -26,15 +26,15 @@
     "test": "node --test tests/*.test.cjs"
   },
   "dependencies": {
-    "@sentry/electron": "^8.3.0",
+    "@sentry/electron": "^8.5.0",
     "@types/dompurify": "^3.2.0",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.0",
     "electron-updater": "^6.8.11",
     "express": "^5.3.0",
-    "http-proxy-middleware": "^4.2.1",
+    "http-proxy-middleware": "^4.2.2",
     "i18next": "^26.7.1",
-    "i18next-browser-languagedetector": "^8.3.0",
-    "lucide-react": "^1.66.0",
+    "i18next-browser-languagedetector": "^8.3.1",
+    "lucide-react": "^1.83.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-i18next": "^17.1.11"
