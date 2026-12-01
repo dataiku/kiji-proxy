@@ -401,21 +401,14 @@ class _IdGen(_Gen):
         return self.pick([n, f"{n[:5]} {n[5:]}"])
 
     def ssn(self) -> str:
+        # Areas 000, 666 and 900+ are never issued; 078 is skipped because of the
+        # famously misused 078-05-1120 (Woolworth wallet card).
         while True:
             area = self.r.randint(1, 899)
-            # 000, 666 and 900-999 are invalid SSN area numbers; 078 is the
-            # SSA's "dummy" area used in test data and must not look like a
-            # real person's number either.
-            if area not in (666, 678) and area < 900:
+            if area not in (666, 78):
                 break
-        while True:
-            group = self.r.randint(1, 99)
-            if group != 0:
-                break
-        while True:
-            serial = self.r.randint(1, 9999)
-            if serial != 0:
-                break
+        group = self.r.randint(1, 99)
+        serial = self.r.randint(1, 9999)
         sep = "-" if self.r.random() < 0.85 else self.pick([" ", ""])
         return f"{area:03d}{sep}{group:02d}{sep}{serial:04d}"
 
