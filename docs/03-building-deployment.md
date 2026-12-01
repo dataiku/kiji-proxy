@@ -306,14 +306,12 @@ cd ../..
 ```bash
 cd build
 
-# Download if not cached
-wget https://github.com/microsoft/onnxruntime/releases/download/v1.24.2/onnxruntime-linux-x64-1.24.2.tgz
+# Download the official PyPI wheel if not cached (the microsoft/onnxruntime
+# GitHub releases are no longer available)
+curl -fLO https://files.pythonhosted.org/packages/ac/62/6f2851cf3237a91bc04cdb35434293a623d4f6369f79836929600da574ba/onnxruntime-1.24.2-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
 
-# Extract
-tar -xzf onnxruntime-linux-x64-1.24.2.tgz
-
-# Copy library to build root
-cp onnxruntime-linux-x64-1.24.2/lib/libonnxruntime.so.1.24.2 .
+# Extract the shared library into the build root
+unzip -o -j onnxruntime-1.24.2-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl onnxruntime/capi/libonnxruntime.so.1.24.2
 
 # Create symlink
 ln -sf libonnxruntime.so.1.24.2 libonnxruntime.so
@@ -717,9 +715,8 @@ find .venv -name "libonnxruntime*.dylib" -exec cp {} build/ \;
 ```bash
 # Download manually
 cd build
-wget https://github.com/microsoft/onnxruntime/releases/download/v1.24.2/onnxruntime-linux-x64-1.24.2.tgz
-tar -xzf onnxruntime-linux-x64-1.24.2.tgz
-cp onnxruntime-linux-x64-1.24.2/lib/libonnxruntime.so.1.24.2 .
+curl -fLO https://files.pythonhosted.org/packages/ac/62/6f2851cf3237a91bc04cdb35434293a623d4f6369f79836929600da574ba/onnxruntime-1.24.2-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+unzip -o -j onnxruntime-1.24.2-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl onnxruntime/capi/libonnxruntime.so.1.24.2
 ```
 
 ### Tokenizers Build Failed
