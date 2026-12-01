@@ -106,34 +106,34 @@ echo "📦 Step 2: Downloading ONNX Runtime for Linux..."
 echo "------------------------------------------------"
 
 ONNX_VERSION="1.24.2"
-ONNX_PLATFORM="linux-x64"
-ONNX_FILE="onnxruntime-${ONNX_PLATFORM}-${ONNX_VERSION}.tgz"
-ONNX_URL="https://github.com/microsoft/onnxruntime/releases/download/v${ONNX_VERSION}/${ONNX_FILE}"
-ONNX_DIR="$BUILD_DIR/onnxruntime-${ONNX_PLATFORM}-${ONNX_VERSION}"
+# microsoft/onnxruntime is no longer available on GitHub, so the shared library
+# is taken from the official PyPI wheel (the macOS build does the same).
+# The wheel bundles libonnxruntime.so.<version> with the full C API.
+ONNX_WHEEL="onnxruntime-${ONNX_VERSION}-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl"
+ONNX_WHEEL_URL="https://files.pythonhosted.org/packages/ac/62/6f2851cf3237a91bc04cdb35434293a623d4f6369f79836929600da574ba/${ONNX_WHEEL}"
+ONNX_WHEEL_SHA256="e92b46cc6d8be4286436a05382a881c88d85a2ae1ea9cfe5e6fab89f2c3e89cc"
 
-# Function to download and extract ONNX Runtime
+# Function to download ONNX Runtime and extract the shared library
 download_onnx() {
-    echo "Downloading ONNX Runtime from $ONNX_URL..."
+    echo "Downloading ONNX Runtime wheel from $ONNX_WHEEL_URL..."
 
-    # Download ONNX Runtime
-    curl -L -o "$BUILD_DIR/$ONNX_FILE" "$ONNX_URL"
+    curl -fL -o "$BUILD_DIR/$ONNX_WHEEL" "$ONNX_WHEEL_URL"
 
-    # Extract
-    cd "$BUILD_DIR"
-    tar -xzf "$ONNX_FILE"
-    cd "$PROJECT_ROOT"
+    # Verify the wheel against the pinned PyPI digest
+    echo "${ONNX_WHEEL_SHA256}  $BUILD_DIR/$ONNX_WHEEL" | sha256sum -c -
 
-    # Copy library from extracted directory to build root
-    if [ -f "$ONNX_DIR/lib/libonnxruntime.so.${ONNX_VERSION}" ]; then
-        cp "$ONNX_DIR/lib/libonnxruntime.so.${ONNX_VERSION}" "$BUILD_DIR/"
-        echo "✅ Copied ONNX Runtime library from extracted directory"
+    # Extract only the shared library into the build root
+    unzip -o -j "$BUILD_DIR/$ONNX_WHEEL" "onnxruntime/capi/libonnxruntime.so.${ONNX_VERSION}" -d "$BUILD_DIR"
+
+    if [ -f "$BUILD_DIR/libonnxruntime.so.${ONNX_VERSION}" ]; then
+        echo "✅ Extracted ONNX Runtime library from wheel"
     else
-        echo "❌ Error: ONNX Runtime library not found in $ONNX_DIR/lib/"
+        echo "❌ Error: libonnxruntime.so.${ONNX_VERSION} not found in $ONNX_WHEEL"
         exit 1
     fi
 
-    # Cleanup tarball
-    rm -f "$BUILD_DIR/$ONNX_FILE"
+    # Cleanup wheel
+    rm -f "$BUILD_DIR/$ONNX_WHEEL"
 
     echo "✅ ONNX Runtime downloaded and extracted"
 }
@@ -153,7 +153,7 @@ cd "$PROJECT_ROOT"
 # Verify library and symlink exist
 if [ ! -f "$BUILD_DIR/libonnxruntime.so.${ONNX_VERSION}" ]; then
     echo "❌ Error: ONNX Runtime library not found at $BUILD_DIR/libonnxruntime.so.${ONNX_VERSION}"
-    echo "   Expected location after extraction and copy"
+    echo "   Expected location after extraction from the wheel"
     exit 1
 fi
 
@@ -230,7 +230,6 @@ echo "------------------------------------------"
 export CGO_ENABLED=1
 export GOOS=linux
 export GOARCH=amd64
-export CGO_CFLAGS="-I${PROJECT_ROOT}/${BUILD_DIR}/onnxruntime-${ONNX_PLATFORM}-${ONNX_VERSION}/include"
 export CGO_LDFLAGS="-L${PROJECT_ROOT}/${BUILD_DIR} -L${PROJECT_ROOT}/${BUILD_DIR}/tokenizers -lonnxruntime -Wl,-rpath,\$ORIGIN/lib"
 
 # Build tags to enable embedding
