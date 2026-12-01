@@ -278,3 +278,12 @@ def test_sentences_are_not_broken():
     for r in ROWS:
         assert ".." not in r["text"]
         assert not re.search(r" is \S+ (matches|has been)", r["text"]), r["text"]
+
+
+def test_ssns_avoid_unissued_and_misused_areas():
+    gen = _IdGen(random.Random(5), US)
+    for _ in range(5000):
+        digits = re.sub(r"\D", "", gen.ssn())
+        area, group, serial = int(digits[:3]), int(digits[3:5]), int(digits[5:])
+        assert area not in (0, 78, 666) and area < 900
+        assert group != 0 and serial != 0
