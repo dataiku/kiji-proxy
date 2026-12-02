@@ -14,6 +14,7 @@
   - Trim unbalanced brackets from detected spans and start a new entity on `I-` tags with a different label (#669, #670)
   - Detect port collisions instead of silently sharing a port (#681)
   - Update frontend and backend dependencies (#676, #679)
+  - Get the Linux ONNX Runtime library from the PyPI wheel, since the GitHub release download now returns 404 (#738)
 
 ## 1.6.8
 
