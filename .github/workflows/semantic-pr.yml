@@ -1,12 +1,20 @@
 name: Semantic PR Title
 
+# Runs on `pull_request`, not `pull_request_target`: these checks only read the
+# PR, and GitHub blocks `pull_request_target` by default in public repos since
+# 2026-12-02 (see #740). On fork PRs the token is read-only, so the sticky
+# comments are skipped there and the result goes to the job summary instead.
 on:
-  pull_request_target:
-    types: [opened, edited, synchronize]
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
 
 permissions:
   pull-requests: write
   contents: read
+
+env:
+  # Sticky comments need a write token, which fork PRs don't get.
+  CAN_COMMENT: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
 
 jobs:
   lint-title:
@@ -14,6 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: amannn/action-semantic-pull-request@48f256284bd46cdaab1048c3721360e808335d50 # v6.1.1
         id: lint_pr_title
@@ -46,8 +56,24 @@ jobs:
             echo "GUIDE_EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+      - name: Write title error to job summary
         if: always() && (steps.lint_pr_title.outputs.error_message != null)
+        env:
+          ERROR_MESSAGE: ${{ steps.lint_pr_title.outputs.error_message }}
+        run: |
+          {
+            echo "> [!WARNING]"
+            echo "> **PR title does not follow the Conventional Commits specification.**"
+            echo
+            echo "$ERROR_MESSAGE"
+            echo
+            echo "---"
+            echo
+            cat .github/semantic-commit-guide.md
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
+        if: always() && env.CAN_COMMENT == 'true' && (steps.lint_pr_title.outputs.error_message != null)
         with:
           header: pr-title-lint-error
           message: |
@@ -61,7 +87,7 @@ jobs:
             ${{ steps.guide.outputs.content }}
 
       - uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
-        if: ${{ steps.lint_pr_title.outputs.error_message == null }}
+        if: env.CAN_COMMENT == 'true' && steps.lint_pr_title.outputs.error_message == null
         with:
           header: pr-title-lint-error
           delete: true
@@ -70,45 +96,37 @@ jobs:
     name: Check PR scope
     runs-on: ubuntu-latest
     steps:
-      # No `ref:` here: this job runs under pull_request_target with the base
-      # repo's GITHUB_TOKEN, so it must check out the trusted base branch
-      # (the default ref) rather than fork-controlled code. The PR head is
-      # fetched as data only below, never checked out or executed.
-      - name: Checkout base (trusted)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Under `pull_request` the token is read-only for forks, so checking out
+      # the PR merge commit is safe. Full history is needed to diff base...head.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Fetch PR head (data only)
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          # Fetch the advertised PR head ref as data only. This does not check
-          # out or execute fork-controlled code, preserving the checkout@v7
-          # pull_request_target pwn-request protection.
-          git fetch --no-tags --no-recurse-submodules origin \
-            "refs/pull/${PR_NUMBER}/head"
-          fetched_sha="$(git rev-parse FETCH_HEAD)"
-          # Ensure the ref still points at the SHA from the event payload, so we
-          # classify exactly the reviewed head and never whatever a fork may
-          # have pushed after the workflow was triggered.
-          if [ "$fetched_sha" != "$HEAD_SHA" ]; then
-            echo "::error::PR head ref ($fetched_sha) does not match event head.sha ($HEAD_SHA)."
-            exit 1
-          fi
-
+      # Run the classifier as it is on the base branch, not the PR's copy, so a
+      # PR can't loosen the scope rule it is checked against. (A PR can still
+      # edit this workflow file; CODEOWNERS on .github/ covers that.)
       - name: Classify changed files
         id: classify
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bash .github/scripts/classify-pr-files.sh
+        run: git show "$BASE_SHA:.github/scripts/classify-pr-files.sh" | bash
+
+      - name: Write scope warning to job summary
+        if: steps.classify.outputs.mixed == 'true'
+        env:
+          DETAILS: ${{ steps.classify.outputs.details }}
+        run: |
+          {
+            echo "> [!WARNING]"
+            echo "> **This PR touches 3+ distinct areas of the codebase.**"
+            echo
+            echo "$DETAILS"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
-        if: steps.classify.outputs.mixed == 'true'
+        if: env.CAN_COMMENT == 'true' && steps.classify.outputs.mixed == 'true'
         with:
           header: pr-scope-warning
           message: |
@@ -121,7 +139,7 @@ jobs:
             ${{ steps.classify.outputs.details }}
 
       - uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
-        if: steps.classify.outputs.mixed == 'false'
+        if: env.CAN_COMMENT == 'true' && steps.classify.outputs.mixed == 'false'
         with:
           header: pr-scope-warning
           delete: true

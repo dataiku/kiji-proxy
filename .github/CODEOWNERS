@@ -1,0 +1,3 @@
+# CI workflows, actions and scripts run with repository tokens and decide which
+# PR checks pass. Changes to them need a maintainer's review. See #740.
+/.github/ @Davidnet @hanneshapke
