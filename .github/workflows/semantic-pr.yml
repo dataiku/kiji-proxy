@@ -103,12 +103,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # Run the classifier as it is on the base branch, not the PR's copy, so a
+      # PR can't loosen the scope rule it is checked against. (A PR can still
+      # edit this workflow file; CODEOWNERS on .github/ covers that.)
       - name: Classify changed files
         id: classify
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: bash .github/scripts/classify-pr-files.sh
+        run: git show "$BASE_SHA:.github/scripts/classify-pr-files.sh" | bash
 
       - name: Write scope warning to job summary
         if: steps.classify.outputs.mixed == 'true'
