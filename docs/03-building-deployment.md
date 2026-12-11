@@ -624,9 +624,9 @@ KIJI_BASIC_AUTH_PASSWORD=change-me
 
 The API endpoints `/api/pii/check`, `/api/mappings`, `/api/mappings/unmask`,
 `/api/logs`, `/api/stats` and `/api/dashboard` are rate limited per client IP
-(10 requests/s, burst 20). Behind a reverse proxy (nginx, a load balancer, Docker
-port publishing) every request arrives from the proxy's address, so **all clients
-share one budget** unless you tell Kiji which proxies to trust:
+(10 requests/s, burst 20). Behind an HTTP reverse proxy (nginx, an HTTP load
+balancer) every request arrives from the proxy's address, so **all clients share
+one budget** unless you tell Kiji which proxies to trust:
 
 ```bash
 # add to /etc/kiji-proxy.env — IPs or CIDR ranges, comma-separated
@@ -642,6 +642,11 @@ KIJI_TRUSTED_PROXIES=127.0.0.1,10.0.0.0/8
 - List only your own proxies. A broad range such as `0.0.0.0/0` trusts every
   client and lets them fake their address again.
 - An invalid entry stops the server at startup.
+- Only list HTTP proxies that write `X-Forwarded-For` themselves. Docker port
+  publishing and other layer-4 forwarding (NAT, TCP load balancers) do not add the
+  header: either the client IP is preserved and Kiji already keys on it, or every
+  request shows a shared gateway address. Do not list such a gateway, since the
+  header Kiji would then accept came from the client, not from a proxy.
 
 Your proxy must append the client address, not replace the header with a value
 the client sent. For nginx:
