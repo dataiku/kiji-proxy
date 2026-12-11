@@ -99,13 +99,16 @@ func TestClientIP(t *testing.T) {
 		{remote: "1.2.3.4:1000", want: "1.2.3.4"},
 		{remote: "1.2.3.4:2000", want: "1.2.3.4"},
 		{remote: "[2001:db8::1]:443", want: "2001:db8::1"},
+		{remote: "[fe80::1%en0]:443", want: "fe80::1%en0"},
 		{remote: "1.2.3.4", want: "1.2.3.4"},
 		{remote: "", want: ""},
 	}
+	s := &Server{} // no trusted proxies: X-Forwarded-For must be ignored
 	for _, tc := range cases {
 		req := httptest.NewRequest(http.MethodGet, "/", nil)
 		req.RemoteAddr = tc.remote
-		if got := clientIP(req); got != tc.want {
+		req.Header.Set("X-Forwarded-For", "9.9.9.9")
+		if got := s.clientIP(req); got != tc.want {
 			t.Errorf("clientIP(%q) = %q, want %q", tc.remote, got, tc.want)
 		}
 	}

@@ -146,6 +146,13 @@ type Config struct {
 	// "address already in use" instead of silently sharing the port with another
 	// process bound to 127.0.0.1.
 	ListenHost string
+	// TrustedProxies lists the reverse proxies (IPs or CIDR ranges, e.g.
+	// "10.0.0.0/8") allowed to report the real client address in
+	// X-Forwarded-For. The per-client API rate limits key on that address when
+	// the request comes from one of these peers; otherwise the header is
+	// ignored. Empty (the default, and the desktop app) never reads the header.
+	// Set via KIJI_TRUSTED_PROXIES as a comma-separated list.
+	TrustedProxies []string `json:"trusted_proxies"`
 	// ServeUI controls whether the embedded web UI is served on "/". Defaults to
 	// true; set the KIJI_SERVE_UI=false env var for an API-only (headless) server.
 	ServeUI bool `json:"serve_ui"`
