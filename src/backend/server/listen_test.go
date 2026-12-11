@@ -167,3 +167,20 @@ func TestIsLoopbackHost(t *testing.T) {
 		}
 	}
 }
+
+func TestListenAddrs(t *testing.T) {
+	port := freePort(t)
+	l, err := listenTCP("127.0.0.1", ":"+port)
+	if err != nil {
+		t.Fatalf("listenTCP: %v", err)
+	}
+	defer func() { _ = l.Close() }()
+
+	want := "127.0.0.1:" + port
+	if _, ok := l.(*multiListener); ok {
+		want += " and [::1]:" + port
+	}
+	if got := listenAddrs(l); got != want {
+		t.Errorf("listenAddrs = %q, want %q", got, want)
+	}
+}
