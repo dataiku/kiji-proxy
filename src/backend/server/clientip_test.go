@@ -33,6 +33,36 @@ func TestParseTrustedProxies(t *testing.T) {
 	}
 }
 
+// TestParseTrustedProxies_IPv4MappedFormsMatchSamePeer: peers are unmapped
+// before matching, so the single-address, /128 and wider mapped forms must all
+// normalize to IPv4 and trust the same peer.
+func TestParseTrustedProxies_IPv4MappedFormsMatchSamePeer(t *testing.T) {
+	forms := map[string]string{
+		"::ffff:10.0.0.2":      "10.0.0.2/32",
+		"::ffff:10.0.0.2/128":  "10.0.0.2/32",
+		"::ffff:10.0.0.0/104":  "10.0.0.0/8",
+		"::ffff:10.0.0.99/120": "10.0.0.0/24",
+	}
+	for entry, want := range forms {
+		prefixes, err := parseTrustedProxies([]string{entry})
+		if err != nil {
+			t.Fatalf("parseTrustedProxies(%q): %v", entry, err)
+		}
+		if got := prefixes[0].String(); got != want {
+			t.Errorf("parseTrustedProxies(%q) = %s, want %s", entry, got, want)
+		}
+		s := &Server{trustedProxies: prefixes}
+		for _, remote := range []string{"10.0.0.2:5000", "[::ffff:10.0.0.2]:5000"} {
+			req := httptest.NewRequest(http.MethodGet, "/", nil)
+			req.RemoteAddr = remote
+			req.Header.Set("X-Forwarded-For", "198.51.100.4")
+			if got := s.clientIP(req); got != "198.51.100.4" {
+				t.Errorf("trusted %q, peer %s: clientIP = %q, want 198.51.100.4", entry, remote, got)
+			}
+		}
+	}
+}
+
 func TestNewServer_RejectsInvalidTrustedProxies(t *testing.T) {
 	redirectDataDir(t)
 	cfg := config.DefaultConfig()
