@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -84,6 +85,7 @@ type Server struct {
 	uiFS                    fs.FS
 	modelFS                 fs.FS
 	rateLimiter             *RateLimiter
+	trustedProxies          []netip.Prefix // peers whose X-Forwarded-For is believed; see clientIP
 	version                 string
 	startedAt               time.Time // process start; basis for the reported uptime
 	transparentProxyEnabled bool
@@ -98,6 +100,11 @@ func (s *Server) uptimeSeconds() int64 {
 
 // NewServer creates a new server instance
 func NewServer(cfg *config.Config, version string) (*Server, error) {
+	trustedProxies, err := parseTrustedProxies(cfg.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
+
 	// Initialize PII mapping with database support
 
 	handler, err := proxy.NewHandler(cfg)
@@ -133,6 +140,7 @@ func NewServer(cfg *config.Config, version string) (*Server, error) {
 		pacServer:               pacServer,
 		systemProxyManager:      systemProxyManager,
 		rateLimiter:             rateLimiter,
+		trustedProxies:          trustedProxies,
 		version:                 version,
 		startedAt:               time.Now(),
 		transparentProxyEnabled: cfg.Proxy.TransparentEnabled,
@@ -148,6 +156,11 @@ func NewServer(cfg *config.Config, version string) (*Server, error) {
 
 // NewServerWithEmbedded creates a new server instance with embedded filesystems
 func NewServerWithEmbedded(cfg *config.Config, uiFS, modelFS fs.FS, version string) (*Server, error) {
+	trustedProxies, err := parseTrustedProxies(cfg.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
+
 	handler, err := proxy.NewHandler(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create proxy handler: %w", err)
@@ -183,6 +196,7 @@ func NewServerWithEmbedded(cfg *config.Config, uiFS, modelFS fs.FS, version stri
 		uiFS:                    uiFS,
 		modelFS:                 modelFS,
 		rateLimiter:             rateLimiter,
+		trustedProxies:          trustedProxies,
 		version:                 version,
 		startedAt:               time.Now(),
 		transparentProxyEnabled: cfg.Proxy.TransparentEnabled,
@@ -592,7 +606,7 @@ func (s *Server) corsHandler(w http.ResponseWriter, r *http.Request) {
 // logsHandler provides the logs endpoint for retrieving and clearing log entries
 func (s *Server) logsHandler(w http.ResponseWriter, r *http.Request) {
 	// Apply rate limiting
-	ip := r.RemoteAddr
+	ip := s.clientIP(r)
 	limiter := s.rateLimiter.GetLimiter(ip)
 	if !limiter.Allow() {
 		http.Error(w, "Rate limit exceeded. Please try again later.", http.StatusTooManyRequests)
@@ -625,7 +639,7 @@ func (s *Server) logsHandler(w http.ResponseWriter, r *http.Request) {
 // mappingsHandler provides the mappings endpoint for managing PII mappings
 func (s *Server) mappingsHandler(w http.ResponseWriter, r *http.Request) {
 	// Apply rate limiting
-	ip := r.RemoteAddr
+	ip := s.clientIP(r)
 	limiter := s.rateLimiter.GetLimiter(ip)
 	if !limiter.Allow() {
 		http.Error(w, "Rate limit exceeded. Please try again later.", http.StatusTooManyRequests)
@@ -663,7 +677,7 @@ func (s *Server) mappingsHandler(w http.ResponseWriter, r *http.Request) {
 // values back to the original PII. POST only; see Handler.HandleUnmask.
 func (s *Server) unmaskHandler(w http.ResponseWriter, r *http.Request) {
 	// Apply rate limiting
-	ip := r.RemoteAddr
+	ip := s.clientIP(r)
 	limiter := s.rateLimiter.GetLimiter(ip)
 	if !limiter.Allow() {
 		http.Error(w, "Rate limit exceeded. Please try again later.", http.StatusTooManyRequests)
@@ -693,7 +707,7 @@ func (s *Server) unmaskHandler(w http.ResponseWriter, r *http.Request) {
 // statsHandler provides the stats endpoint for retrieving statistics
 func (s *Server) statsHandler(w http.ResponseWriter, r *http.Request) {
 	// Apply rate limiting
-	ip := r.RemoteAddr
+	ip := s.clientIP(r)
 	limiter := s.rateLimiter.GetLimiter(ip)
 	if !limiter.Allow() {
 		http.Error(w, "Rate limit exceeded. Please try again later.", http.StatusTooManyRequests)
@@ -795,7 +809,7 @@ type PIICheckResponse struct {
 // handlePIICheck checks a message for PII and returns masked version with entities
 func (s *Server) handlePIICheck(w http.ResponseWriter, r *http.Request) {
 	// Apply rate limiting
-	ip := r.RemoteAddr
+	ip := s.clientIP(r)
 	limiter := s.rateLimiter.GetLimiter(ip)
 	if !limiter.Allow() {
 		http.Error(w, "Rate limit exceeded. Please try again later.", http.StatusTooManyRequests)

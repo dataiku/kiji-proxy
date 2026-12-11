@@ -618,6 +618,44 @@ KIJI_BASIC_AUTH_PASSWORD=change-me
 - Set `KIJI_BASIC_AUTH_ENABLED=false` to disable auth even when credentials are
   present (only the literal `true` keeps it on).
 
+### Running Behind a Reverse Proxy (Rate Limits)
+
+The API endpoints `/api/pii/check`, `/api/mappings`, `/api/mappings/unmask`,
+`/api/logs`, `/api/stats` and `/api/dashboard` are rate limited per client IP
+(10 requests/s, burst 20). Behind an HTTP reverse proxy (nginx, an HTTP load
+balancer) every request arrives from the proxy's address, so **all clients share
+one budget** unless you tell Kiji which proxies to trust:
+
+```bash
+# add to /etc/kiji-proxy.env — IPs or CIDR ranges, comma-separated
+KIJI_TRUSTED_PROXIES=127.0.0.1,10.0.0.0/8
+```
+
+- When a request comes from a listed proxy, Kiji reads `X-Forwarded-For` right to
+  left, skips the trusted hops, and rate-limits on the first address that is not
+  a trusted proxy. Entries further left were written by the client and are ignored.
+- Requests from any other address never have the header read, so clients cannot
+  pick their own rate-limit key. Leave the variable unset (the default) when
+  nothing sits in front of Kiji.
+- List only your own proxies. A broad range such as `0.0.0.0/0` trusts every
+  client and lets them fake their address again.
+- An invalid entry stops the server at startup.
+- Only list HTTP proxies that write `X-Forwarded-For` themselves. Docker port
+  publishing and other layer-4 forwarding (NAT, TCP load balancers) do not add the
+  header: either the client IP is preserved and Kiji already keys on it, or every
+  request shows a shared gateway address. Do not list such a gateway, since the
+  header Kiji would then accept came from the client, not from a proxy.
+
+Your proxy must append the client address, not replace the header with a value
+the client sent. For nginx:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+}
+```
+
 ### Telemetry (Crash & Error Reporting)
 
 Telemetry is **opt-in and off by default**. To send crash/error reports to Sentry
