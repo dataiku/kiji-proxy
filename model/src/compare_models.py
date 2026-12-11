@@ -16,17 +16,22 @@ Usage:
     python -m model.src.compare_models --verbose
 """
 
+from __future__ import annotations
+
 import json
 import sys
 import time
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
-import onnxruntime as ort
 import torch
 from absl import app, flags, logging
 from safetensors import safe_open
 from transformers import AutoConfig, AutoTokenizer
+
+if TYPE_CHECKING:
+    import onnxruntime as ort
 
 # Add project root to path for imports
 project_root = Path(__file__).parent.parent.parent
@@ -167,6 +172,8 @@ def load_onnx_model(
     model_path: str,
 ) -> tuple[ort.InferenceSession, AutoTokenizer, dict]:
     """Load the ONNX model."""
+    import onnxruntime as ort
+
     model_path = Path(model_path)
     logging.info(f"Loading ONNX model from: {model_path}")
 
