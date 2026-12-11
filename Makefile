@@ -105,7 +105,7 @@ lint-go: ## Lint Go code with golangci-lint
 
 lint-frontend: ## Lint frontend code with ESLint
 	@echo "$(BLUE)Linting frontend code...$(NC)"
-	@if [ ! -d "src/frontend/node_modules" ]; then \
+	@if [ ! -x "node_modules/.bin/eslint" ]; then \
 		echo "$(YELLOW)⚠️  Frontend dependencies not installed. Run 'make electron-install' first.$(NC)"; \
 		exit 1; \
 	fi
@@ -114,7 +114,7 @@ lint-frontend: ## Lint frontend code with ESLint
 
 lint-frontend-fix: ## Lint and auto-fix frontend code with ESLint, then run type check
 	@echo "$(BLUE)Auto-fixing frontend code...$(NC)"
-	@if [ ! -d "src/frontend/node_modules" ]; then \
+	@if [ ! -x "node_modules/.bin/eslint" ] || [ ! -x "node_modules/.bin/tsc" ]; then \
 		echo "$(YELLOW)⚠️  Frontend dependencies not installed. Run 'make electron-install' first.$(NC)"; \
 		exit 1; \
 	fi
@@ -134,7 +134,7 @@ typecheck: ## Run type checker with ruff
 
 typecheck-frontend: ## Run TypeScript type checking
 	@echo "$(BLUE)Running TypeScript type checker...$(NC)"
-	@if [ ! -d "src/frontend/node_modules" ]; then \
+	@if [ ! -x "node_modules/.bin/tsc" ]; then \
 		echo "$(YELLOW)⚠️  Frontend dependencies not installed. Run 'make electron-install' first.$(NC)"; \
 		exit 1; \
 	fi
