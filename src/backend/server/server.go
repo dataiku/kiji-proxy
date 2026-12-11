@@ -438,7 +438,7 @@ func (s *Server) transparentProxyPort() string {
 
 // startTransparentProxy serves the transparent proxy on a listener bound in Start.
 func (s *Server) startTransparentProxy(listener net.Listener) {
-	log.Printf("Starting transparent proxy on %s", listener.Addr())
+	log.Printf("Starting transparent proxy on %s", listenAddrs(listener))
 	log.Printf("Intercepting domains: %v", s.config.Providers.GetInterceptDomains())
 	log.Printf("CA certificate path: %s", s.config.Proxy.CAPath)
 

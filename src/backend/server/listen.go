@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"strconv"
 	"strings"
@@ -48,6 +49,7 @@ func listenTCP(host, port string) (net.Listener, error) {
 			return nil, err
 		}
 		// IPv6 is unavailable or has no loopback address: serve IPv4 only.
+		log.Printf("Cannot listen on [::1]:%s, serving 127.0.0.1:%s only: %v", v6Port, v6Port, err)
 		return v4, nil
 	}
 	return newMultiListener(v4, v6), nil
@@ -118,6 +120,20 @@ func (m *multiListener) Close() error {
 
 func (m *multiListener) Addr() net.Addr {
 	return m.listeners[0].Addr()
+}
+
+// listenAddrs describes every address l accepts on, for logging: Addr alone
+// reports only the first address of a multiListener.
+func listenAddrs(l net.Listener) string {
+	m, ok := l.(*multiListener)
+	if !ok {
+		return l.Addr().String()
+	}
+	addrs := make([]string, len(m.listeners))
+	for i, sub := range m.listeners {
+		addrs[i] = sub.Addr().String()
+	}
+	return strings.Join(addrs, " and ")
 }
 
 func isLoopbackHost(host string) bool {
