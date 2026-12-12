@@ -673,3 +673,219 @@ func TestCodecForProvider_OpenAICompatibleProvidersRestoreChatChunks(t *testing.
 		})
 	}
 }
+
+// Mistral streams delta.content as a list of text and thinking parts. A longer
+// dummy ("Nicole Smith") makes the shorter dummy a held prefix, so the tail
+// has to be restored on finish_reason rather than passed through.
+func TestOpenAICodec_MistralContentPartsRestored(t *testing.T) {
+	codec := newOpenAICodec(map[string]string{
+		"Nicole":       "Priya",
+		"Nicole Smith": "Jane Doe",
+	})
+	ev := codec.transformEvent(sseLines(
+		`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":[{"type":"text","text":"Hi Nicole"},{"type":"thinking","thinking":[{"type":"text","text":"See Nicole"}],"signature":"sig-Nicole"},{"type":"image_url","image_url":"https://example.test/Nicole.png"}]}}]}` + "\n\n"))
+	done := codec.transformEvent(sseLines(
+		`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n"))
+
+	raw := string(ev) + string(done)
+	if strings.Contains(raw, `"text":"Hi Nicole"`) || strings.Contains(raw, `"text":"See Nicole"`) {
+		t.Errorf("content-part dummies leaked: %s", raw)
+	}
+	text, thinking := chatPartTexts(t, raw)
+	if text != "Hi Priya" {
+		t.Errorf("assembled text parts = %q, want %q", text, "Hi Priya")
+	}
+	if thinking != "See Priya" {
+		t.Errorf("assembled thinking text = %q, want %q", thinking, "See Priya")
+	}
+	if !strings.Contains(raw, "sig-Nicole") {
+		t.Errorf("thinking signature should pass through untouched: %s", raw)
+	}
+	if !strings.Contains(raw, "https://example.test/Nicole.png") {
+		t.Errorf("non-text part should pass through untouched: %s", raw)
+	}
+}
+
+// A placeholder split across two text parts is one channel: the client
+// concatenates part.text in order.
+func TestOpenAICodec_ContentPartSplitRestored(t *testing.T) {
+	codec := newOpenAICodec(map[string]string{"Nicole": "Priya"})
+	ev1 := codec.transformEvent(sseLines(
+		`data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":[{"type":"text","text":"Hello Nico"}]}}]}` + "\n\n"))
+	ev2 := codec.transformEvent(sseLines(
+		`data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":[{"type":"text","text":"le"}]}}]}` + "\n\n"))
+
+	raw := string(ev1) + string(ev2)
+	if strings.Contains(raw, "Nicole") || strings.Contains(raw, "Nico") {
+		t.Errorf("split dummy leaked or was not held back: %s", raw)
+	}
+	text, _ := chatPartTexts(t, raw)
+	if text != "Hello Priya" {
+		t.Errorf("assembled text parts = %q, want %q", text, "Hello Priya")
+	}
+}
+
+// Tool-call argument tails stay on chat:N:tc:M. finish_reason and EOF must
+// flush them JSON-escaped; data: [DONE] must not precede that flush.
+func TestOpenAICodec_ToolArgTailFlushed(t *testing.T) {
+	mapping := map[string]string{"ID": `a"b`, "IDEXTRA": "zz"}
+	chunk := `data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\"n\":\"ID"}}]}}]}` + "\n\n"
+
+	t.Run("finish_reason", func(t *testing.T) {
+		codec := newOpenAICodec(mapping)
+		ev := codec.transformEvent(sseLines(chunk))
+		fin := codec.transformEvent(sseLines(
+			`data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}` + "\n\n"))
+		args := chatArgFragments(t, string(ev)+string(fin))
+		if args != `{"n":"a\"b` {
+			t.Errorf("assembled arguments = %q, want %q", args, `{"n":"a\"b`)
+		}
+	})
+
+	t.Run("eof", func(t *testing.T) {
+		codec := newOpenAICodec(mapping)
+		ev := codec.transformEvent(sseLines(chunk))
+		args := chatArgFragments(t, string(ev)+string(codec.flushTail()))
+		if args != `{"n":"a\"b` {
+			t.Errorf("EOF flush arguments = %q, want %q", args, `{"n":"a\"b`)
+		}
+	})
+
+	t.Run("before DONE", func(t *testing.T) {
+		codec := newOpenAICodec(mapping)
+		ev := codec.transformEvent(sseLines(chunk))
+		done := codec.transformEvent(sseLines("data: [DONE]\n\n"))
+		raw := string(ev) + string(done)
+		if strings.Contains(raw, "[DONE]") && strings.Index(raw, `a\"b`) > strings.Index(raw, "[DONE]") {
+			t.Errorf("argument tail flushed after [DONE]: %s", raw)
+		}
+		args := chatArgFragments(t, raw)
+		if args != `{"n":"a\"b` {
+			t.Errorf("assembled arguments = %q, want %q", args, `{"n":"a\"b`)
+		}
+	})
+}
+
+// Mistral allows function.arguments to be an object. String leaves are
+// restored; keys are not.
+func TestOpenAICodec_ObjectArgumentsRestored(t *testing.T) {
+	codec := newOpenAICodec(map[string]string{"Nicole": "Priya"})
+	out := string(codec.transformEvent(sseLines(
+		`data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":{"email":"Nicole","nested":{"note":"x Nicole"},"n":1}}}]}}]}` + "\n\n")))
+	if strings.Contains(out, "Nicole") {
+		t.Errorf("object argument dummies leaked: %s", out)
+	}
+	if !strings.Contains(out, "Priya") || !strings.Contains(out, "x Priya") {
+		t.Errorf("object argument leaves not restored: %s", out)
+	}
+}
+
+// chatPartTexts concatenates text-part and thinking-part strings the way a
+// Mistral client assembles a content array (and a plain string delta).
+func chatPartTexts(t *testing.T, raw string) (text, thinking string) {
+	t.Helper()
+	for _, payload := range sseDataPayloads(raw) {
+		var evt struct {
+			Choices []struct {
+				Delta struct {
+					Content json.RawMessage `json:"content"`
+				} `json:"delta"`
+			} `json:"choices"`
+		}
+		if json.Unmarshal([]byte(payload), &evt) != nil {
+			continue
+		}
+		for _, ch := range evt.Choices {
+			text += contentPartText(ch.Delta.Content, false)
+			thinking += contentPartText(ch.Delta.Content, true)
+		}
+	}
+	return text, thinking
+}
+
+func contentPartText(raw json.RawMessage, thinking bool) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		if thinking {
+			return ""
+		}
+		return s
+	}
+	var parts []map[string]interface{}
+	if json.Unmarshal(raw, &parts) != nil {
+		return ""
+	}
+	var out strings.Builder
+	for _, part := range parts {
+		if thinking {
+			switch th := part["thinking"].(type) {
+			case string:
+				out.WriteString(th)
+			case []interface{}:
+				for _, item := range th {
+					im, _ := item.(map[string]interface{})
+					if im == nil {
+						continue
+					}
+					if text, ok := im["text"].(string); ok {
+						out.WriteString(text)
+					}
+				}
+			}
+			continue
+		}
+		if _, ok := part["thinking"]; ok {
+			continue
+		}
+		if text, ok := part["text"].(string); ok {
+			out.WriteString(text)
+		}
+	}
+	return out.String()
+}
+
+func chatArgFragments(t *testing.T, raw string) string {
+	t.Helper()
+	var out strings.Builder
+	for _, payload := range sseDataPayloads(raw) {
+		var evt struct {
+			Choices []struct {
+				Delta struct {
+					ToolCalls []struct {
+						Function struct {
+							Arguments json.RawMessage `json:"arguments"`
+						} `json:"function"`
+					} `json:"tool_calls"`
+				} `json:"delta"`
+			} `json:"choices"`
+		}
+		if json.Unmarshal([]byte(payload), &evt) != nil {
+			continue
+		}
+		for _, ch := range evt.Choices {
+			for _, tc := range ch.Delta.ToolCalls {
+				if len(tc.Function.Arguments) == 0 || string(tc.Function.Arguments) == "null" {
+					continue
+				}
+				var s string
+				if json.Unmarshal(tc.Function.Arguments, &s) == nil {
+					out.WriteString(s)
+				}
+			}
+		}
+	}
+	return out.String()
+}
+
+func sseDataPayloads(raw string) []string {
+	var out []string
+	for _, ln := range strings.Split(raw, "\n") {
+		if strings.HasPrefix(ln, "data: ") {
+			out = append(out, ln[len("data: "):])
+		}
+	}
+	return out
+}
