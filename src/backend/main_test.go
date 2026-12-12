@@ -198,3 +198,46 @@ func TestLoadConfigFromFileKeepsValidSettings(t *testing.T) {
 		t.Fatal("explicit settings lost")
 	}
 }
+
+func TestLoadProxyConfig_DesktopPreferenceDoesNotRemoveTheProxy(t *testing.T) {
+	t.Setenv("TRANSPARENT_PROXY_ENABLED", "")
+	t.Setenv("KIJI_DESKTOP_TRANSPARENT_PROXY", "")
+
+	cfg := config.DefaultConfig()
+	loadProxyConfig(cfg)
+	if !cfg.Proxy.TransparentEnabled {
+		t.Fatal("unset desktop preference must leave the CLI default (proxy created) alone")
+	}
+	if cfg.Proxy.DesktopActive != nil {
+		t.Fatal("unset KIJI_DESKTOP_TRANSPARENT_PROXY must leave DesktopActive nil")
+	}
+
+	t.Setenv("KIJI_DESKTOP_TRANSPARENT_PROXY", "false")
+	cfg = config.DefaultConfig()
+	loadProxyConfig(cfg)
+	if !cfg.Proxy.TransparentEnabled {
+		t.Fatal("desktop off must not set TransparentEnabled false; that skips creating the proxy")
+	}
+	if cfg.Proxy.DesktopActive == nil || *cfg.Proxy.DesktopActive {
+		t.Fatalf("DesktopActive = %v, want false", cfg.Proxy.DesktopActive)
+	}
+
+	t.Setenv("KIJI_DESKTOP_TRANSPARENT_PROXY", "true")
+	cfg = config.DefaultConfig()
+	loadProxyConfig(cfg)
+	if cfg.Proxy.DesktopActive == nil || !*cfg.Proxy.DesktopActive {
+		t.Fatalf("DesktopActive = %v, want true", cfg.Proxy.DesktopActive)
+	}
+
+	// CLI opt-out is unchanged: an explicit false still means "do not create it".
+	t.Setenv("KIJI_DESKTOP_TRANSPARENT_PROXY", "")
+	t.Setenv("TRANSPARENT_PROXY_ENABLED", "false")
+	cfg = config.DefaultConfig()
+	loadProxyConfig(cfg)
+	if cfg.Proxy.TransparentEnabled {
+		t.Fatal("TRANSPARENT_PROXY_ENABLED=false must still disable the subsystem")
+	}
+	if cfg.Proxy.DesktopActive != nil {
+		t.Fatal("CLI env must not invent a desktop preference")
+	}
+}
