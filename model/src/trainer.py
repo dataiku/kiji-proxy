@@ -60,6 +60,17 @@ def bucketed_length(length: int, bucket_size: int, max_length: int) -> int:
     return max(length, min(rounded, max_length))
 
 
+def scheduler_specific_kwargs(scheduler_type: str, num_cycles: int) -> dict[str, int]:
+    """Kwargs this scheduler type accepts.
+
+    ``num_cycles`` is the hard-restart count. Cosine keeps the transformers
+    half-wave (0.5). Linear and polynomial reject the argument.
+    """
+    if scheduler_type == "cosine_with_restarts":
+        return {"num_cycles": num_cycles}
+    return {}
+
+
 def pii_free_overmask_metrics(
     true_labels: list[list[str]], pred_labels: list[list[str]]
 ) -> dict[str, float]:
@@ -623,7 +634,10 @@ class PIITrainer:
             weight_decay=self.config.weight_decay,
             learning_rate=self.config.learning_rate,
             lr_scheduler_type=self.config.lr_scheduler_type,
-            lr_scheduler_kwargs={"num_cycles": self.config.lr_scheduler_num_cycles},
+            lr_scheduler_kwargs=scheduler_specific_kwargs(
+                self.config.lr_scheduler_type,
+                self.config.lr_scheduler_num_cycles,
+            ),
             bf16=self.config.bf16,
             torch_compile=self.config.torch_compile,
             logging_dir=f"{self.config.output_dir}/logs",
