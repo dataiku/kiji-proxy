@@ -725,6 +725,50 @@ func TestOpenAICodec_ContentPartSplitRestored(t *testing.T) {
 	}
 }
 
+// After a reasoning phase, Mistral sends one text part and then continues the
+// answer as a plain string. The client concatenates that part with the string,
+// so they share the choice carry. Thinking text stays on its own carry.
+func TestOpenAICodec_ContentPartThenStringSharesCarry(t *testing.T) {
+	t.Run("split", func(t *testing.T) {
+		codec := newOpenAICodec(map[string]string{"Nicole": "Priya"})
+		part := codec.transformEvent(sseLines(
+			`data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":[{"type":"text","text":"Nico"}]}}]}` + "\n\n"))
+		str := codec.transformEvent(sseLines(
+			`data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"le"}}]}` + "\n\n"))
+		raw := string(part) + string(str)
+		if strings.Contains(raw, "Nico") {
+			t.Errorf("split dummy leaked: %s", raw)
+		}
+		text, _ := chatPartTexts(t, raw)
+		if text != "Priya" {
+			t.Errorf("part Nico + string le = %q, want %q", text, "Priya")
+		}
+	})
+
+	t.Run("prefix before following string", func(t *testing.T) {
+		codec := newOpenAICodec(map[string]string{
+			"Nicole":       "Priya",
+			"Nicole Smith": "Jane Doe",
+		})
+		part := codec.transformEvent(sseLines(
+			`data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":[{"type":"text","text":"Hi Nicole"}]}}]}` + "\n\n"))
+		str := codec.transformEvent(sseLines(
+			`data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":" called"}}]}` + "\n\n"))
+		fin := codec.transformEvent(sseLines(
+			`data: {"object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n"))
+		if !strings.Contains(string(str), "Priya") || strings.Index(string(str), "Priya") > strings.Index(string(str), "called") {
+			t.Errorf("string chunk should emit Priya before called: %s", str)
+		}
+		if strings.Contains(string(fin), "Priya") || strings.Contains(string(fin), "Nicole") {
+			t.Errorf("held name flushed at finish_reason, after the answer: %s", fin)
+		}
+		text, _ := chatPartTexts(t, string(part)+string(str)+string(fin))
+		if text != "Hi Priya called" {
+			t.Errorf("assembled text = %q, want %q", text, "Hi Priya called")
+		}
+	})
+}
+
 // Tool-call argument tails stay on chat:N:tc:M. finish_reason and EOF must
 // flush them JSON-escaped; data: [DONE] must not precede that flush.
 func TestOpenAICodec_ToolArgTailFlushed(t *testing.T) {

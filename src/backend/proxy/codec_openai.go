@@ -146,11 +146,13 @@ func (c *openaiCodec) transformEvent(lines [][]byte) []byte {
 
 // transformChatChunk restores PII in a chat.completion.chunk in place,
 // returning whether anything changed. Assistant text streams per choice.
-// Mistral may send delta.content as a list of text and thinking parts; each
-// kind keeps its own carry so a placeholder cannot jump from thinking into
-// the answer. Tool-call arguments stream per (choice, tool-call). String
-// arguments are JSON fragments, so their originals are JSON-escaped; object
-// arguments have their string leaves restored in place.
+// Mistral may send delta.content as a list of text and thinking parts, then
+// continue the answer as a string. Top-level text shares the choice carry
+// with that string, because the client concatenates them. Thinking text keeps
+// its own carry so a placeholder cannot jump from thinking into the answer.
+// Tool-call arguments stream per (choice, tool-call). String arguments are
+// JSON fragments, so their originals are JSON-escaped; object arguments have
+// their string leaves restored in place.
 func (c *openaiCodec) transformChatChunk(obj map[string]interface{}) bool {
 	choices, _ := obj["choices"].([]interface{})
 	changed := false
@@ -200,19 +202,21 @@ func (c *openaiCodec) restoreDeltaContent(choiceKey string, delta map[string]int
 }
 
 // restoreContentParts restores text inside a Mistral content array. Top-level
-// text parts share one carry (the client concatenates them). Text nested under
-// a thinking part uses another, so the two channels never complete each
-// other's placeholders. Non-text parts (images, files, signatures) stay put.
+// text parts use choiceKey, the same carry as a following string delta: the
+// client concatenates them, so a placeholder split across the part and the
+// string (or a shorter name held because it is a prefix of a longer one) is
+// restored in that string, not after the answer. Text nested under a thinking
+// part uses another carry, so the two channels never complete each other's
+// placeholders. Non-text parts (images, files, signatures) stay put.
 func (c *openaiCodec) restoreContentParts(choiceKey string, parts []interface{}) bool {
 	changed := false
-	textKey := choiceKey + ":part:" + jsonKeyText
 	thinkKey := choiceKey + ":part:" + fieldThinking
 	for _, part := range parts {
 		pm, ok := part.(map[string]interface{})
 		if !ok {
 			continue
 		}
-		if c.restoreStreamField(pm, jsonKeyText, textKey) {
+		if c.restoreStreamField(pm, jsonKeyText, choiceKey) {
 			changed = true
 		}
 		nested, ok := pm[fieldThinking].([]interface{})
@@ -311,7 +315,7 @@ func (c *openaiCodec) flushChoice(chm map[string]interface{}, idx int) bool {
 		switch kind {
 		case "":
 			delta[jsonKeyContent] = appendPlainTail(delta[jsonKeyContent], c.flushCarry(tail, false))
-		case jsonKeyText, fieldThinking:
+		case fieldThinking:
 			delta[jsonKeyContent] = appendPartTail(delta[jsonKeyContent], kind, c.flushCarry(tail, false))
 		case carryTool:
 			appendToolTail(delta, tc, c.flushCarry(tail, true))
@@ -359,7 +363,7 @@ func (c *openaiCodec) chatTailChunk(key, tail string) []byte {
 	switch kind {
 	case "":
 		delta = map[string]interface{}{jsonKeyContent: c.flushCarry(tail, false)}
-	case jsonKeyText, fieldThinking:
+	case fieldThinking:
 		delta = map[string]interface{}{jsonKeyContent: appendPartTail(nil, kind, c.flushCarry(tail, false))}
 	case carryTool:
 		delta = map[string]interface{}{}
@@ -372,13 +376,13 @@ func (c *openaiCodec) chatTailChunk(key, tail string) []byte {
 
 // chatCarry parses a chat.completion.chunk carry key:
 //
-//	chat:<choice>
-//	chat:<choice>:part:text
+//	chat:<choice>                  // string deltas and top-level text parts
 //	chat:<choice>:part:thinking
 //	chat:<choice>:tc:<tool>
 //
 // The match is exact. Sscanf alone would accept chat:1:tc:2 as chat:1 and
-// then drop the tool-call tail.
+// then drop the tool-call tail. Top-level text parts share chat:<choice>
+// with string content; thinking does not.
 func chatCarry(key string) (idx int, kind string, tc int, ok bool) {
 	if _, err := fmt.Sscanf(key, "chat:%d", &idx); err != nil {
 		return 0, "", 0, false
@@ -386,8 +390,6 @@ func chatCarry(key string) (idx int, kind string, tc int, ok bool) {
 	switch key {
 	case fmt.Sprintf("chat:%d", idx):
 		return idx, "", 0, true
-	case fmt.Sprintf("chat:%d:part:%s", idx, jsonKeyText):
-		return idx, jsonKeyText, 0, true
 	case fmt.Sprintf("chat:%d:part:%s", idx, fieldThinking):
 		return idx, fieldThinking, 0, true
 	}
@@ -431,7 +433,9 @@ func appendPlainTail(content interface{}, restored string) interface{} {
 // appendPartTail attaches a restored part-channel tail to content, keeping
 // an array stream an array. A plain string (including the empty finish-chunk
 // content some providers send) becomes a one-element part list when the tail
-// belongs to a part channel.
+// belongs to a part channel. A non-empty string already stored there — the
+// shared answer carry, flushed as text — is kept as a text part so a thinking
+// tail flushed into the same chunk does not drop it.
 func appendPartTail(content interface{}, kind, restored string) interface{} {
 	if parts, ok := content.([]interface{}); ok {
 		if kind == fieldThinking {
@@ -449,6 +453,9 @@ func appendPartTail(content interface{}, kind, restored string) interface{} {
 		return s + restored
 	}
 	if kind == fieldThinking {
+		if s, ok := content.(string); ok && s != "" {
+			return []interface{}{textPart(s), thinkingPart(restored)}
+		}
 		return []interface{}{thinkingPart(restored)}
 	}
 	return []interface{}{textPart(restored)}
