@@ -88,6 +88,12 @@ type ProxyConfig struct {
 	CAPath             string `json:"ca_path"`
 	KeyPath            string `json:"key_path"`
 	EnablePAC          bool   `json:"enable_pac"` // Enable PAC (Proxy Auto-Config) for automatic system proxy setup
+	// DesktopActive is the Electron toggle, set only from
+	// KIJI_DESKTOP_TRANSPARENT_PROXY. Nil means no desktop app passed a
+	// preference (CLI and server keep following TransparentEnabled).
+	// It does not create or remove the proxy; it is the initial intercept
+	// flag and whether the system proxy is switched on at startup.
+	DesktopActive *bool `json:"-"`
 }
 
 // MappingExpirationConfig controls the fixed lifetime of mappings from creation.

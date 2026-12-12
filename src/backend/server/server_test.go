@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -597,6 +598,143 @@ func TestHandleTransparentProxyToggle_MethodNotAllowed(t *testing.T) {
 	s.handleTransparentProxyToggle(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("status = %d, want 405", rec.Code)
+	}
+}
+
+type recordingSystemProxy struct {
+	enables  int
+	disables int
+	enabled  bool
+}
+
+func (r *recordingSystemProxy) Enable() error {
+	r.enables++
+	r.enabled = true
+	return nil
+}
+
+func (r *recordingSystemProxy) Disable() error {
+	r.disables++
+	r.enabled = false
+	return nil
+}
+
+func (r *recordingSystemProxy) Enabled() bool { return r.enabled }
+
+func listeningPAC(t *testing.T) *proxy.PACServer {
+	t.Helper()
+	pac := proxy.NewPACServer(nil, ":8081", "127.0.0.1", func(string, string) (net.Listener, error) {
+		return net.Listen("tcp", "127.0.0.1:0")
+	})
+	ln, err := pac.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	return pac
+}
+
+func TestInitialTransparentProxyEnabled(t *testing.T) {
+	on := true
+	off := false
+	cases := []struct {
+		name string
+		cfg  config.ProxyConfig
+		want bool
+	}{
+		{name: "cli default on", cfg: config.ProxyConfig{TransparentEnabled: true}, want: true},
+		{name: "cli off", cfg: config.ProxyConfig{TransparentEnabled: false}, want: false},
+		{name: "desktop off beats cli default", cfg: config.ProxyConfig{TransparentEnabled: true, DesktopActive: &off}, want: false},
+		{name: "desktop on", cfg: config.ProxyConfig{TransparentEnabled: true, DesktopActive: &on}, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := config.DefaultConfig()
+			cfg.Proxy = tc.cfg
+			if got := initialTransparentProxyEnabled(cfg); got != tc.want {
+				t.Fatalf("initialTransparentProxyEnabled() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestNewServer_DesktopOffKeepsProxyButDoesNotIntercept(t *testing.T) {
+	redirectDataDir(t)
+	tmp := t.TempDir()
+	cfg := config.DefaultConfig()
+	cfg.Database.Path = filepath.Join(tmp, "test.db")
+	cfg.ONNXModelDirectory = filepath.Join(tmp, "no-such-model")
+	cfg.ServeUI = false
+	cfg.BasicAuth = config.BasicAuthConfig{}
+	cfg.Proxy.TransparentEnabled = true
+	cfg.Proxy.EnablePAC = true
+	off := false
+	cfg.Proxy.DesktopActive = &off
+
+	s, err := NewServer(cfg, "test-version")
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	if s.transparentProxy == nil {
+		t.Fatal("desktop off must still create the transparent proxy so the toggle can turn it on")
+	}
+	if s.IsTransparentProxyEnabled() {
+		t.Fatal("desktop off must start with interception disabled")
+	}
+	if s.pacServer == nil || s.systemProxyManager == nil {
+		t.Fatal("desktop off must keep the PAC server so the toggle can enable the system proxy")
+	}
+}
+
+func TestToggleOnEnablesSystemProxyAndOffDisablesIt(t *testing.T) {
+	s := newTestServer(t)
+	fake := &recordingSystemProxy{}
+	s.systemProxyManager = fake
+	s.pacServer = listeningPAC(t)
+
+	rec := httptest.NewRecorder()
+	s.handleTransparentProxyToggle(rec, httptest.NewRequest(http.MethodPost, "/api/proxy/transparent/toggle", strings.NewReader(`{"enabled":true}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if fake.enables != 1 || fake.disables != 0 {
+		t.Fatalf("after on: enables=%d disables=%d, want 1 and 0", fake.enables, fake.disables)
+	}
+	if !s.IsTransparentProxyEnabled() {
+		t.Fatal("expected interception on")
+	}
+
+	rec = httptest.NewRecorder()
+	s.handleTransparentProxyToggle(rec, httptest.NewRequest(http.MethodPost, "/api/proxy/transparent/toggle", strings.NewReader(`{"enabled":false}`)))
+	if fake.disables != 1 {
+		t.Fatalf("after off: disables=%d, want 1", fake.disables)
+	}
+	if s.IsTransparentProxyEnabled() {
+		t.Fatal("expected interception off")
+	}
+	if fake.Enabled() {
+		t.Fatal("system proxy still enabled after the toggle was turned off")
+	}
+}
+
+func TestToggleOnSkipsSystemProxyWhenPACIsDown(t *testing.T) {
+	s := newTestServer(t)
+	fake := &recordingSystemProxy{}
+	s.systemProxyManager = fake
+	s.pacServer = proxy.NewPACServer(nil, ":8081", "127.0.0.1", nil)
+
+	rec := httptest.NewRecorder()
+	s.handleTransparentProxyToggle(rec, httptest.NewRequest(http.MethodPost, "/api/proxy/transparent/toggle", strings.NewReader(`{"enabled":true}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if fake.enables != 0 {
+		t.Fatalf("Enable called while PAC is not listening: %d", fake.enables)
+	}
+	if !s.IsTransparentProxyEnabled() {
+		t.Fatal("intercept flag should still flip when the system proxy cannot be set")
 	}
 }
 

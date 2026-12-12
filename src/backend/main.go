@@ -370,6 +370,14 @@ func loadProxyConfig(cfg *config.Config) {
 	if keyPath := os.Getenv("TRANSPARENT_PROXY_KEY_PATH"); keyPath != "" {
 		cfg.Proxy.KeyPath = expandPath(keyPath)
 	}
+
+	// Desktop toggle. Distinct from TRANSPARENT_PROXY_ENABLED, which controls
+	// whether the proxy exists at all. An explicit false here leaves the
+	// proxy in place (so the switch can turn it on later) but starts it inactive.
+	if desktop := os.Getenv("KIJI_DESKTOP_TRANSPARENT_PROXY"); desktop != "" {
+		on := desktop == TRUE
+		cfg.Proxy.DesktopActive = &on
+	}
 }
 
 // expandPath expands ~ to the user's home directory

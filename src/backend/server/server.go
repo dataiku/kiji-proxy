@@ -73,6 +73,14 @@ func (rl *RateLimiter) CleanupOldVisitors() {
 	}()
 }
 
+// systemProxyControl configures the OS auto-proxy. *proxy.SystemProxyManager
+// implements it; tests can substitute a fake.
+type systemProxyControl interface {
+	Enable() error
+	Disable() error
+	Enabled() bool
+}
+
 // Server represents the HTTP server
 type Server struct {
 	piiSettingsMu           sync.Mutex
@@ -81,7 +89,7 @@ type Server struct {
 	transparentProxy        *proxy.TransparentProxy
 	transparentServer       *http.Server
 	pacServer               *proxy.PACServer
-	systemProxyManager      *proxy.SystemProxyManager
+	systemProxyManager      systemProxyControl
 	uiFS                    fs.FS
 	modelFS                 fs.FS
 	rateLimiter             *RateLimiter
@@ -96,6 +104,16 @@ type Server struct {
 // delta between now and the recorded start time.
 func (s *Server) uptimeSeconds() int64 {
 	return int64(time.Since(s.startedAt).Seconds())
+}
+
+// initialTransparentProxyEnabled is the intercept flag at process start.
+// A desktop preference wins over the CLI default so the settings toggle and
+// the backend agree on launch. It does not decide whether the proxy exists.
+func initialTransparentProxyEnabled(cfg *config.Config) bool {
+	if cfg.Proxy.DesktopActive != nil {
+		return *cfg.Proxy.DesktopActive
+	}
+	return cfg.Proxy.TransparentEnabled
 }
 
 // NewServer creates a new server instance
@@ -143,7 +161,7 @@ func NewServer(cfg *config.Config, version string) (*Server, error) {
 		trustedProxies:          trustedProxies,
 		version:                 version,
 		startedAt:               time.Now(),
-		transparentProxyEnabled: cfg.Proxy.TransparentEnabled,
+		transparentProxyEnabled: initialTransparentProxyEnabled(cfg),
 	}
 
 	// Wire up the enabled check function to the transparent proxy
@@ -199,7 +217,7 @@ func NewServerWithEmbedded(cfg *config.Config, uiFS, modelFS fs.FS, version stri
 		trustedProxies:          trustedProxies,
 		version:                 version,
 		startedAt:               time.Now(),
-		transparentProxyEnabled: cfg.Proxy.TransparentEnabled,
+		transparentProxyEnabled: initialTransparentProxyEnabled(cfg),
 	}
 
 	// Wire up the enabled check function to the transparent proxy
@@ -268,7 +286,7 @@ func (s *Server) Start() error {
 			}()
 		}
 	}
-	if s.pacServer != nil && s.pacServer.Listening() {
+	if s.pacServer != nil && s.pacServer.Listening() && s.IsTransparentProxyEnabled() {
 		// Configure system proxy (requires sudo)
 		if err := s.systemProxyManager.Enable(); err != nil {
 			log.Printf("⚠️  Warning: Failed to enable system proxy: %v", err)
@@ -280,6 +298,8 @@ func (s *Server) Start() error {
 			log.Printf("📡 Traffic to %v will be automatically routed through proxy", s.config.Providers.GetInterceptDomains())
 			log.Printf("🔐 Make sure you've installed the CA certificate for HTTPS interception")
 		}
+	} else if s.pacServer != nil && s.pacServer.Listening() && !s.IsTransparentProxyEnabled() {
+		log.Printf("Transparent proxy is off; system proxy left unchanged")
 	}
 
 	// Start transparent proxy if enabled
@@ -918,6 +938,10 @@ func (s *Server) handleTransparentProxyToggle(w http.ResponseWriter, r *http.Req
 	s.transparentProxyMu.Unlock()
 
 	log.Printf("Transparent proxy toggled: enabled=%v", req.Enabled)
+	// The flag alone only switches MITM vs passthrough. The system proxy
+	// (PAC) stays pointed at us until something turns it off, which is why
+	// the toggle used to look off while the OS proxy was still on.
+	s.syncSystemProxy(req.Enabled)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -927,6 +951,29 @@ func (s *Server) handleTransparentProxyToggle(w http.ResponseWriter, r *http.Req
 	}
 	if err := json.NewEncoder(w).Encode(response); err != nil {
 		log.Printf("Failed to encode response: %v", err)
+	}
+}
+
+// syncSystemProxy applies the toggle to the OS auto-proxy. Enable is skipped
+// when the PAC server is not listening, so we never point the OS at a PAC
+// file we are not serving. Disable is a no-op unless this process turned the
+// auto-proxy on.
+func (s *Server) syncSystemProxy(enabled bool) {
+	if s.systemProxyManager == nil {
+		return
+	}
+	if !enabled {
+		if err := s.systemProxyManager.Disable(); err != nil {
+			log.Printf("⚠️  Warning: Failed to disable system proxy: %v", err)
+		}
+		return
+	}
+	if s.pacServer == nil || !s.pacServer.Listening() {
+		log.Printf("⚠️  Warning: transparent proxy enabled but PAC server is not listening; system proxy not configured")
+		return
+	}
+	if err := s.systemProxyManager.Enable(); err != nil {
+		log.Printf("⚠️  Warning: Failed to enable system proxy: %v", err)
 	}
 }
 
