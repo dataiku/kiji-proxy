@@ -32,6 +32,14 @@ const (
 // of that choice on a Chat Completions body.
 const outputItemMessage = "message"
 
+// jsonKeyRole and jsonKeyContent are the chat message fields. valueStop is the
+// finish_reason of a completed reply and the stop-sequence parameter name.
+const (
+	jsonKeyRole    = "role"
+	jsonKeyContent = "content"
+	valueStop      = "stop"
+)
+
 // reasoningModelFamilies lists OpenAI model family prefixes that require the
 // Responses API. A model matches if its name equals the prefix exactly or
 // starts with `<prefix>-` (e.g. "o1-mini", "gpt-5-2025-08-07"). Update this
@@ -166,7 +174,7 @@ func convertChatToResponses(data map[string]interface{}) map[string]interface{} 
 	}
 
 	// Strip Chat-Completions-only fields the Responses API rejects.
-	for _, k := range []string{"frequency_penalty", "presence_penalty", "logit_bias", "logprobs", "top_logprobs", "n", "stop"} {
+	for _, k := range []string{"frequency_penalty", "presence_penalty", "logit_bias", "logprobs", "top_logprobs", "n", valueStop} {
 		delete(out, k)
 	}
 
@@ -187,8 +195,8 @@ func convertResponsesToChat(data map[string]interface{}) map[string]interface{} 
 
 	if instructions, ok := data["instructions"].(string); ok && instructions != "" {
 		messages = append(messages, map[string]interface{}{
-			"role":    "system",
-			"content": instructions,
+			jsonKeyRole:    "system",
+			jsonKeyContent: instructions,
 		})
 	}
 	delete(out, "instructions")
@@ -196,8 +204,8 @@ func convertResponsesToChat(data map[string]interface{}) map[string]interface{} 
 	switch input := data["input"].(type) {
 	case string:
 		messages = append(messages, map[string]interface{}{
-			"role":    "user",
-			"content": input,
+			jsonKeyRole:    "user",
+			jsonKeyContent: input,
 		})
 	case []interface{}:
 		messages = append(messages, input...)
@@ -309,13 +317,13 @@ func convertResponsesBodyToChat(data map[string]interface{}) {
 	choice := map[string]interface{}{
 		"index": 0,
 		outputItemMessage: map[string]interface{}{
-			"role":    "assistant",
-			"content": text,
+			jsonKeyRole:    "assistant",
+			jsonKeyContent: text,
 		},
 	}
 	switch status, _ := data["status"].(string); status {
 	case "completed":
-		choice["finish_reason"] = "stop"
+		choice["finish_reason"] = valueStop
 		delete(data, "status")
 	case "incomplete":
 		choice["finish_reason"] = "length"
@@ -385,9 +393,9 @@ func convertChatBodyToResponses(data map[string]interface{}) {
 
 	data["output"] = []interface{}{
 		map[string]interface{}{
-			"type": outputItemMessage,
-			"role": "assistant",
-			"content": []interface{}{
+			"type":      outputItemMessage,
+			jsonKeyRole: "assistant",
+			jsonKeyContent: []interface{}{
 				map[string]interface{}{
 					"type":          "output_text",
 					contentTypeText: text,
@@ -397,7 +405,7 @@ func convertChatBodyToResponses(data map[string]interface{}) {
 	}
 	data["output_text"] = text
 	switch finish {
-	case "stop":
+	case valueStop:
 		data["status"] = "completed"
 	case "length":
 		data["status"] = "incomplete"
