@@ -104,7 +104,7 @@ func TestRequestMappingsSurviveUpstreamWaitAndResponse(t *testing.T) {
 			}
 
 			response := []byte(`{"choices":[{"message":{"role":"assistant","content":"Hello request-dummy!"}}]}`)
-			restored := h.ProcessResponseBody(ctx, response, "application/json", processed.MaskedToOriginal, processed.TransactionID, &provider)
+			restored := h.ProcessResponseBody(ctx, response, "application/json", processed.MaskedToOriginal, processed.TransactionID, &provider, "")
 			var decoded struct {
 				Choices []struct{ Message struct{ Content string } }
 			}
