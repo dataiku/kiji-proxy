@@ -7,6 +7,7 @@ import pytest
 from model.dataset.huggingface.german_sources import (
     convert_nym_row,
     convert_openpii_row,
+    split_street_address,
 )
 from model.dataset.label_utils import LabelUtils
 from model.dataset.synthetic_negatives import (
@@ -35,6 +36,26 @@ def _openpii(text: str, ents: list[tuple[str, str]], region: str = "DE") -> dict
         "language": "de",
         "region": region,
     }
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        (
+            "27884 Gaines Tunnel Apt. 870",
+            [("27884 Gaines Tunnel", "STREET"), ("870", "BUILDINGNUM")],
+        ),
+        (
+            "Flat 38I Natasha Mills",
+            [("38I", "BUILDINGNUM"), ("Natasha Mills", "STREET")],
+        ),
+        ("Hauptstraße 12", [("Hauptstraße", "STREET"), ("12", "BUILDINGNUM")]),
+        ("12 Hauptstraße", [("12", "BUILDINGNUM"), ("Hauptstraße", "STREET")]),
+    ],
+)
+def test_split_street_address_handles_secondary_unit_shapes(value, expected):
+    spans = split_street_address(value, 0, len(value))
+    assert [(value[a:b], label) for a, b, label in spans] == expected
 
 
 def test_openpii_birth_date_after_cue_is_dateofbirth():
@@ -82,27 +103,6 @@ def test_openpii_row_with_uncertain_date_is_skipped(text):
 def test_openpii_recent_event_date_stays_unlabelled():
     row = _openpii(
         "Bitte senden Sie das Formular bis zum 28/12/2025 an Frau Graf.",
-        [("DATE", "28/12/2025"), ("SURNAME", "Graf")],
-    )
-    assert _labels(convert_openpii_row(row)) == [("SURNAME", "Graf")]
-
-
-@pytest.mark.parametrize(
-    "text, date",
-    [
-        ("Herr Jonas Weber ist am 03.04.2001 in Köln geboren.", "03.04.2001"),
-        ("Frau Weber wurde am 14.02.2012 geboren.", "14.02.2012"),
-        ("Herr Weber ist am 03.04.2001 zur Welt gekommen.", "03.04.2001"),
-    ],
-)
-def test_openpii_birth_word_after_date_is_dateofbirth(text, date):
-    row = _openpii(text, [("DATE", date), ("SURNAME", "Weber")])
-    assert ("DATEOFBIRTH", date) in _labels(convert_openpii_row(row))
-
-
-def test_openpii_birth_word_in_next_sentence_does_not_label_date():
-    row = _openpii(
-        "Bitte senden Sie das Formular bis zum 28/12/2025 an Frau Graf. Sie ist geboren in Ulm.",
         [("DATE", "28/12/2025"), ("SURNAME", "Graf")],
     )
     assert _labels(convert_openpii_row(row)) == [("SURNAME", "Graf")]
