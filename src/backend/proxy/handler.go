@@ -229,7 +229,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Process response through shared PII pipeline
 	responseProcessStart := time.Now()
-	modifiedBody := h.ProcessResponseBody(r.Context(), respBody, resp.Header.Get("Content-Type"), processed.MaskedToOriginal, processed.TransactionID, provider)
+	modifiedBody := h.ProcessResponseBody(r.Context(), respBody, resp.Header.Get("Content-Type"), processed.MaskedToOriginal, processed.TransactionID, provider, r.URL.Path)
 	responseRestoreTime := time.Since(responseProcessStart)
 	log.Printf("[Timing] Response PII restoration: %v", responseRestoreTime)
 
@@ -656,12 +656,13 @@ func (h *Handler) ProcessRequestBody(ctx context.Context, body []byte, provider 
 	}, nil
 }
 
-// ProcessResponseBody processes a response body through PII restoration
-// This is the shared entry point for all response sources (handler, transparent proxy)
-func (h *Handler) ProcessResponseBody(ctx context.Context, body []byte, contentType string, maskedToOriginal map[string]string, transactionID string, provider *providers.Provider) []byte {
+// ProcessResponseBody processes a response body through PII restoration.
+// clientPath is the path on the request the client sent. This is the shared
+// entry point for all response sources (handler, transparent proxy).
+func (h *Handler) ProcessResponseBody(ctx context.Context, body []byte, contentType string, maskedToOriginal map[string]string, transactionID string, provider *providers.Provider, clientPath string) []byte {
 	// These mappings belong to the originating request. Do not revalidate them
 	// against global expiry after an upstream wait or while restoring a response.
-	modifiedBody := h.responseProcessor.ProcessResponse(body, contentType, maskedToOriginal, provider)
+	modifiedBody := h.responseProcessor.ProcessResponse(body, contentType, maskedToOriginal, provider, clientPath)
 
 	// Log both masked and restored responses with shared context
 	if h.loggingDB != nil {

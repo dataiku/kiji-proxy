@@ -644,9 +644,9 @@ func TestOpenAIProvider_ExtractResponseText_ResponsesAPI(t *testing.T) {
 
 func TestOpenAIProvider_ShapeDetection(t *testing.T) {
 	tests := []struct {
-		name     string
-		data     map[string]interface{}
-		isResp   bool
+		name   string
+		data   map[string]interface{}
+		isResp bool
 	}{
 		{"chat completions with messages", map[string]interface{}{"messages": []interface{}{}}, false},
 		{"responses with input string", map[string]interface{}{"input": "hi"}, true},
@@ -829,6 +829,28 @@ func TestMaybeConvertOpenAIRequest_ChatToResponses(t *testing.T) {
 		item := input[0].(map[string]interface{})
 		if item["content"] != "from messages" {
 			t.Errorf("input[0].content = %q, want %q (pre-existing input must not survive)", item["content"], "from messages")
+		}
+	})
+
+	t.Run("max_completion_tokens is renamed to max_output_tokens", func(t *testing.T) {
+		body := []byte(`{
+			"model": "gpt-5",
+			"max_completion_tokens": 12,
+			"messages": [{"role":"user","content":"Hi"}]
+		}`)
+		out, path := MaybeConvertOpenAIRequest(body, ProviderSubpathOpenAI)
+		if path != ProviderSubpathOpenAIResp {
+			t.Fatalf("path = %q, want %q", path, ProviderSubpathOpenAIResp)
+		}
+		var data map[string]interface{}
+		if err := json.Unmarshal(out, &data); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		if _, ok := data["max_completion_tokens"]; ok {
+			t.Error("max_completion_tokens should be removed")
+		}
+		if mt, ok := data["max_output_tokens"].(float64); !ok || mt != 12 {
+			t.Errorf("max_output_tokens = %v, want 12", data["max_output_tokens"])
 		}
 	})
 }

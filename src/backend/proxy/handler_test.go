@@ -575,7 +575,7 @@ func TestHandler_ProcessResponseBody(t *testing.T) {
 		respBody := []byte(`{"choices":[{"message":{"role":"assistant","content":"Hello user"}}]}`)
 		maskedToOriginal := map[string]string{}
 
-		result := h.ProcessResponseBody(context.Background(), respBody, "application/json", maskedToOriginal, "tx-123", &provider)
+		result := h.ProcessResponseBody(context.Background(), respBody, "application/json", maskedToOriginal, "tx-123", &provider, "")
 
 		var data map[string]interface{}
 		if err := json.Unmarshal(result, &data); err != nil {
@@ -596,7 +596,7 @@ func TestHandler_ProcessResponseBody(t *testing.T) {
 		var provider providers.Provider = openAIProvider
 
 		respBody := []byte(`{"choices":[{"message":{"role":"assistant","content":"Hello"}}]}`)
-		h.ProcessResponseBody(context.Background(), respBody, "application/json", map[string]string{}, "tx-123", &provider)
+		h.ProcessResponseBody(context.Background(), respBody, "application/json", map[string]string{}, "tx-123", &provider, "")
 
 		if len(loggingDB.logs) != 2 {
 			t.Errorf("expected 2 log entries (masked + restored), got %d", len(loggingDB.logs))
@@ -616,7 +616,7 @@ func TestHandler_ProcessResponseBody(t *testing.T) {
 		var provider providers.Provider = openAIProvider
 
 		respBody := []byte("plain text response")
-		result := h.ProcessResponseBody(context.Background(), respBody, "text/plain", map[string]string{}, "tx-123", &provider)
+		result := h.ProcessResponseBody(context.Background(), respBody, "text/plain", map[string]string{}, "tx-123", &provider, "")
 
 		if string(result) != string(respBody) {
 			t.Errorf("expected unchanged body for text/plain, got %q", string(result))
