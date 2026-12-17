@@ -14,7 +14,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/dataiku/kiji-proxy/src/backend/processor"
@@ -220,26 +219,17 @@ func (c *restoreCore) restoreJSON(text string) string {
 // is a proper prefix of some dummy (a placeholder possibly still arriving) or
 // an incomplete trailing UTF-8 rune is withheld, and text is only ever split on
 // rune boundaries so multi-byte characters are never corrupted.
-func (c *restoreCore) streamRestore(buf string, jsonCtx bool) (emit, hold string) {
+//
+// left is the channel's word-boundary state: on entry it describes the raw text
+// already consumed before buf, on return the raw text consumed before hold.
+func (c *restoreCore) streamRestore(buf string, jsonCtx bool, left *processor.Boundary) (emit, hold string) {
 	defer func() { c.restored.WriteString(emit) }()
 	rs := c.replacer
 	vals := c.vals
 	if jsonCtx {
 		vals = c.jsonVals
 	}
-	// A held tail may start with a context marker: the raw rune that preceded
-	// it, already emitted, kept only so the word-boundary check still sees it.
-	prev, buf := splitCarryContext(buf)
 	var out strings.Builder
-	// held returns the raw tail to keep, prefixed with the preceding letter or
-	// digit (if any) so a dummy that begins the tail is not mistaken for the
-	// start of a word once the next delta arrives.
-	held := func(rest string) string {
-		if unicode.IsLetter(prev) || unicode.IsDigit(prev) {
-			return carryContextMark + string(prev) + rest
-		}
-		return rest
-	}
 	i := 0
 	for i < len(buf) {
 		rest := buf[i:]
@@ -247,58 +237,44 @@ func (c *restoreCore) streamRestore(buf string, jsonCtx bool) (emit, hold string
 		// remains is a proper prefix of some dummy, hold it raw.
 		for _, k := range c.keys {
 			if len(rest) < len(k) && strings.HasPrefix(k, rest) {
-				return out.String(), held(rest)
+				return out.String(), rest
 			}
 		}
 		// Complete dummy at this position, delimited by non-word characters:
 		// emit its original (longest wins). A dummy ending a word character
 		// exactly at the end of the buffer waits for the next character.
-		k, st := rs.Match(rest, prev, false)
+		k, st := rs.Match(rest, left.Word(), false)
 		if st == processor.Undecided {
-			return out.String(), held(rest)
+			return out.String(), rest
 		}
 		if st == processor.Matched {
 			out.WriteString(vals[k])
+			left.Advance(k)
 			i += len(k)
-			prev, _ = utf8.DecodeLastRuneInString(k)
 			continue
 		}
 		// No match: emit one rune. An incomplete trailing rune (a multi-byte
 		// character split across deltas) is held back, never emitted truncated.
 		r, size := utf8.DecodeRuneInString(rest)
 		if r == utf8.RuneError && size == 1 && !utf8.FullRuneInString(rest) {
-			return out.String(), held(rest)
+			return out.String(), rest
 		}
 		out.WriteString(rest[:size])
+		left.Advance(rest[:size])
 		i += size
-		prev = r
 	}
 	return out.String(), ""
-}
-
-// carryContextMark prefixes a held tail whose first rune is context only.
-const carryContextMark = "\x00"
-
-// splitCarryContext strips the context prefix from a held tail, returning the
-// preceding rune (0 if none) and the raw text to scan.
-func splitCarryContext(buf string) (rune, string) {
-	if !strings.HasPrefix(buf, carryContextMark) {
-		return 0, buf
-	}
-	r, size := utf8.DecodeRuneInString(buf[len(carryContextMark):])
-	return r, buf[len(carryContextMark)+size:]
 }
 
 // flushCarry restores a raw held-back tail in full — used when its channel
 // terminates (content_block_stop / *.done / stream EOF) and no more input can
 // complete a partial placeholder.
-func (c *restoreCore) flushCarry(raw string, jsonCtx bool) string {
+func (c *restoreCore) flushCarry(raw string, jsonCtx bool, left processor.Boundary) string {
 	var emitted string
-	prev, raw := splitCarryContext(raw)
 	if jsonCtx {
-		emitted = c.jsonReplacer.ReplaceAfter(raw, prev)
+		emitted = c.jsonReplacer.ReplaceAfter(raw, left)
 	} else {
-		emitted = c.replacer.ReplaceAfter(raw, prev)
+		emitted = c.replacer.ReplaceAfter(raw, left)
 	}
 	c.restored.WriteString(emitted)
 	return emitted

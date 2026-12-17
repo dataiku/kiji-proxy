@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -90,6 +91,57 @@ type Restorer struct {
 // isWordRune reports whether r is a letter or digit (Unicode-aware).
 func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
+// Boundary is the left word-boundary state after some preceding text. The zero
+// value is the start of the text. JSON escapes are read as the character they
+// stand for, because tool-call arguments are raw JSON: in `\nLi` the dummy
+// follows a newline, not the letter n. It may be advanced in arbitrary pieces,
+// so an escape split across stream deltas is still recognised.
+type Boundary struct {
+	word bool // the last character was a letter or digit
+	esc  int  // 0: outside an escape; 1: after a backslash; 2-5: in \uXXXX
+	code rune // code point of the \uXXXX escape read so far
+}
+
+// Advance moves the boundary past s.
+func (b *Boundary) Advance(s string) {
+	for _, r := range s {
+		b.advance(r)
+	}
+}
+
+func (b *Boundary) advance(r rune) {
+	switch {
+	case b.esc == 1:
+		b.esc = 0
+		switch r {
+		case 'u':
+			b.esc, b.code, b.word = 2, 0, true
+		case 'n', 't', 'r', 'b', 'f', '\\':
+			b.word = false
+		default:
+			b.word = isWordRune(r)
+		}
+		return
+	case b.esc >= 2:
+		if d, err := strconv.ParseUint(string(r), 16, 8); err == nil {
+			b.code = b.code<<4 | rune(d)
+			if b.esc++; b.esc > 5 {
+				b.esc, b.word = 0, isWordRune(b.code)
+			}
+			return
+		}
+		b.esc = 0 // not an escape after all
+	}
+	if r == '\\' {
+		b.esc, b.word = 1, false
+		return
+	}
+	b.word = isWordRune(r)
+}
+
+// Word reports whether the preceding text ends in a letter or digit.
+func (b *Boundary) Word() bool { return b.word }
+
 // MatchStatus is the outcome of Restorer.Match.
 type MatchStatus int
 
@@ -103,20 +155,20 @@ const (
 	Undecided
 )
 
-// Match reports whether a dummy starts at the beginning of rest. prev is the
-// rune immediately before rest in the original text (0 if none). final says
+// Match reports whether a dummy starts at the beginning of rest. afterWord says
+// the text immediately before rest ends in a letter or digit. final says
 // rest runs to the true end of the text, so no further character can follow.
 // A dummy whose first (last) rune is a letter or digit only matches when the
 // rune before (after) it is not a letter or digit, so a dummy such as "Li"
 // is not restored inside "Linux". Longest dummy first; a shorter one is tried
 // when a longer one fails its boundary.
-func (r *Restorer) Match(rest string, prev rune, final bool) (string, MatchStatus) {
+func (r *Restorer) Match(rest string, afterWord, final bool) (string, MatchStatus) {
 	for _, k := range r.keys {
 		if !strings.HasPrefix(rest, k) {
 			continue
 		}
 		first, _ := utf8.DecodeRuneInString(k)
-		if isWordRune(first) && isWordRune(prev) {
+		if isWordRune(first) && afterWord {
 			continue
 		}
 		last, _ := utf8.DecodeLastRuneInString(k)
@@ -140,24 +192,24 @@ func (r *Restorer) Original(dummy string) string { return r.vals[dummy] }
 
 // Replace restores every delimited dummy in text.
 func (r *Restorer) Replace(text string) string {
-	return r.ReplaceAfter(text, 0)
+	return r.ReplaceAfter(text, Boundary{})
 }
 
-// ReplaceAfter is Replace for text preceded by the rune prev.
-func (r *Restorer) ReplaceAfter(text string, prev rune) string {
+// ReplaceAfter is Replace for text preceded by the boundary state left.
+func (r *Restorer) ReplaceAfter(text string, left Boundary) string {
 	var out strings.Builder
 	out.Grow(len(text))
 	for i := 0; i < len(text); {
-		if k, st := r.Match(text[i:], prev, true); st == Matched {
+		if k, st := r.Match(text[i:], left.Word(), true); st == Matched {
 			out.WriteString(r.vals[k])
+			left.Advance(k)
 			i += len(k)
-			prev, _ = utf8.DecodeLastRuneInString(k)
 			continue
 		}
-		c, size := utf8.DecodeRuneInString(text[i:])
+		_, size := utf8.DecodeRuneInString(text[i:])
 		out.WriteString(text[i : i+size])
+		left.Advance(text[i : i+size])
 		i += size
-		prev = c
 	}
 	return out.String()
 }
