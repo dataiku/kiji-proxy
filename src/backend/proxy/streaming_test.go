@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dataiku/kiji-proxy/src/backend/processor"
+
 	"github.com/dataiku/kiji-proxy/src/backend/providers"
 )
 
@@ -521,7 +523,7 @@ func TestAnthropicCodec_NoChainedSubstitutionAcrossDeltas(t *testing.T) {
 func TestOpenAICodec_ChatCompletionsChunkRestored(t *testing.T) {
 	codec := newOpenAICodec(map[string]string{"Nicole": "Priya"})
 	out := string(codec.transformEvent(sseLines(
-		`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hi Nicole"}}]}` + "\n\n")))
+		`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hi Nicole!"}}]}` + "\n\n")))
 
 	if strings.Contains(out, "Nicole") {
 		t.Errorf("chat.completion.chunk not restored — dummy leaked to client: %s", out)
@@ -622,12 +624,12 @@ func TestStreamSSEResponse_FlushesCarryTailOnEOF(t *testing.T) {
 func TestStreamMappingSnapshotSurvivesBetweenDeltas(t *testing.T) {
 	mapping := map[string]string{"[DUMMY]": "Alice"}
 	core := newRestoreCore(mapping)
-	emit, hold := core.streamRestore("Hello [DUM", false)
+	emit, hold := core.streamRestore("Hello [DUM", false, &processor.Boundary{})
 	if emit != "Hello " || hold != "[DUM" {
 		t.Fatalf("unexpected initial delta: %q, %q", emit, hold)
 	}
 	delete(mapping, "[DUMMY]")
-	emit, hold = core.streamRestore(hold+"MY]", false)
+	emit, hold = core.streamRestore(hold+"MY]", false, &processor.Boundary{})
 	if emit != "Alice" || hold != "" {
 		t.Fatalf("request snapshot lost: %q, %q", emit, hold)
 	}
@@ -637,7 +639,7 @@ func TestStreamMappingSnapshotSurvivesBetweenDeltas(t *testing.T) {
 	if got := core.restoreJSON("[DUMMY]"); got != "Alice" {
 		t.Fatal("JSON differs from request snapshot")
 	}
-	if got, _ := core.streamRestore("[DUMMY]", true); got != "Alice" {
+	if got, _ := core.streamRestore("[DUMMY]", true, &processor.Boundary{}); got != "Alice" {
 		t.Fatal("streamed JSON differs from request snapshot")
 	}
 }
@@ -646,11 +648,11 @@ func TestStreamSnapshotRestoredOnFlush(t *testing.T) {
 	core := newRestoreCore(map[string]string{"dummy": "Alice", "dummy suffix": "Bob"})
 	for _, jsonCtx := range []bool{false, true} {
 		// A complete shorter dummy is held while a longer dummy might still arrive.
-		emit, hold := core.streamRestore("dummy", jsonCtx)
+		emit, hold := core.streamRestore("dummy", jsonCtx, &processor.Boundary{})
 		if emit != "" || hold != "dummy" {
 			t.Fatalf("expected held prefix, got %q %q", emit, hold)
 		}
-		if got := core.flushCarry(hold, jsonCtx); got != "Alice" {
+		if got := core.flushCarry(hold, jsonCtx, processor.Boundary{}); got != "Alice" {
 			t.Fatalf("request snapshot lost during flush: %q", got)
 		}
 	}
@@ -666,10 +668,103 @@ func TestCodecForProvider_OpenAICompatibleProvidersRestoreChatChunks(t *testing.
 		t.Run(name, func(t *testing.T) {
 			codec := codecForProvider(&p, map[string]string{"Nicole": "Priya"})
 			out := string(codec.transformEvent(sseLines(
-				`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hi Nicole"}}]}` + "\n\n")))
+				`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hi Nicole!"}}]}` + "\n\n")))
 			if strings.Contains(out, "Nicole") || !strings.Contains(out, "Priya") {
 				t.Errorf("dummy value not restored for %s stream: %s", name, out)
 			}
 		})
+	}
+}
+
+// A dummy inside an ordinary word must not be restored in a stream, even when
+// the word is split across deltas ("Li" | "nux") or the dummy is the last
+// thing in a delta and the next delta continues the word.
+func TestAnthropicCodec_DummyInsideWordNotRestored(t *testing.T) {
+	codec := newAnthropicCodec(map[string]string{"Li": "Wong"})
+	delta := func(s string) []byte {
+		return codec.transformEvent(sseLines(
+			"event: content_block_delta\n" +
+				`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + s + `"}}` + "\n\n"))
+	}
+	var raw strings.Builder
+	for _, s := range []string{"Run Li", "nux, ask Li", " now; xLi", "!"} {
+		raw.Write(delta(s))
+	}
+	raw.Write(codec.transformEvent(sseLines(
+		"event: content_block_stop\n" +
+			`data: {"type":"content_block_stop","index":0}` + "\n\n")))
+	if got, want := deltaPayloads(t, raw.String()), "Run Linux, ask Wong now; xLi!"; got != want {
+		t.Errorf("client-assembled deltas = %q, want %q", got, want)
+	}
+}
+
+// A dummy held at the end of a delta because the next character is unknown
+// must still be restored when the stream ends right after it.
+func TestAnthropicCodec_DummyAtEndOfStreamRestored(t *testing.T) {
+	codec := newAnthropicCodec(map[string]string{"Li": "Wong"})
+	ev := codec.transformEvent(sseLines(
+		"event: content_block_delta\n" +
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello Li"}}` + "\n\n"))
+	stop := codec.transformEvent(sseLines(
+		"event: content_block_stop\n" +
+			`data: {"type":"content_block_stop","index":0}` + "\n\n"))
+	if got, want := deltaPayloads(t, string(ev)+string(stop)), "Hello Wong"; got != want {
+		t.Errorf("client-assembled deltas = %q, want %q", got, want)
+	}
+}
+
+// anthropicStream runs the deltas of one content block through a fresh codec.
+func anthropicStream(t *testing.T, mapping map[string]string, deltaType string, deltas ...string) string {
+	t.Helper()
+	c := newAnthropicCodec(mapping)
+	var out strings.Builder
+	for _, d := range deltas {
+		out.Write(c.transformEvent(sseLines("event: content_block_delta\n" + string(deltaDataLine(0, deltaType, d)) + "\n")))
+	}
+	out.Write(c.transformEvent(sseLines("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")))
+	var assembled strings.Builder
+	for _, line := range strings.Split(out.String(), "\n") {
+		var evt struct {
+			Delta struct {
+				Text        string `json:"text"`
+				PartialJSON string `json:"partial_json"`
+			} `json:"delta"`
+		}
+		if data, ok := strings.CutPrefix(line, "data: "); ok && json.Unmarshal([]byte(data), &evt) == nil {
+			assembled.WriteString(evt.Delta.Text + evt.Delta.PartialJSON)
+		}
+	}
+	return assembled.String()
+}
+
+func TestAnthropicCodec_DummyAfterJSONEscapeRestored(t *testing.T) {
+	mapping := map[string]string{"Li": "Wong"}
+	for _, tc := range []struct {
+		deltas []string
+		want   string
+	}{
+		{[]string{`{"a":"Dear\nLi, hi\tLi."}`}, `{"a":"Dear\nWong, hi\tWong."}`},
+		{[]string{`{"a":"Dear\`, `nLi"}`}, `{"a":"Dear\nWong"}`},
+		{[]string{`{"a":"\u00`, `2cLi"}`}, `{"a":"\u002cWong"}`},
+		{[]string{`{"a":"caf\u00e9Li"}`}, `{"a":"caf\u00e9Li"}`},
+		{[]string{`{"a":"C:\\nLi"}`}, `{"a":"C:\\nLi"}`},
+	} {
+		if got := anthropicStream(t, mapping, deltaTypeInputJSON, tc.deltas...); got != tc.want {
+			t.Errorf("%q: got %q, want %q", tc.deltas, got, tc.want)
+		}
+	}
+	core := newRestoreCore(mapping)
+	if got := core.restoreJSON(`{"a":"Dear\nLi"}`); got != `{"a":"Dear\nWong"}` {
+		t.Errorf("restoreJSON = %q", got)
+	}
+}
+
+func TestAnthropicCodec_LeftBoundaryAcrossDeltas(t *testing.T) {
+	mapping := map[string]string{"Li": "Wong", "123": "777"}
+	for _, deltas := range [][]string{{"x", "Li!"}, {"id 9", "123 ok"}} {
+		want := strings.Join(deltas, "")
+		if got := anthropicStream(t, mapping, deltaTypeText, deltas...); got != want {
+			t.Errorf("%q: got %q, want %q", deltas, got, want)
+		}
 	}
 }

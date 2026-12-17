@@ -11,6 +11,8 @@ import (
 
 	"strings"
 	"testing"
+
+	"github.com/dataiku/kiji-proxy/src/backend/processor"
 )
 
 func TestStreamAuditMatchesSnapshotAcrossEvents(t *testing.T) {
@@ -58,11 +60,11 @@ func TestExpiredLongDummyConsistentAcrossDeltaDoneAndJSON(t *testing.T) {
 	core := newRestoreCore(map[string]string{"Alex Smith": "Alex Smith", "Alex": "Bob"})
 	text, want := "Alex Smith and Alex!", "Alex Smith and Bob!"
 	for _, jsonCtx := range []bool{false, true} {
-		streamed, held := core.streamRestore(text, jsonCtx)
+		streamed, held := core.streamRestore(text, jsonCtx, &processor.Boundary{})
 		if held != "" || streamed != want {
 			t.Fatalf("delta: %q held=%q", streamed, held)
 		}
-		if got := core.flushCarry(text, jsonCtx); got != want {
+		if got := core.flushCarry(text, jsonCtx, processor.Boundary{}); got != want {
 			t.Fatalf("flush: %q", got)
 		}
 	}
