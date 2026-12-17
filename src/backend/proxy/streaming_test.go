@@ -521,7 +521,7 @@ func TestAnthropicCodec_NoChainedSubstitutionAcrossDeltas(t *testing.T) {
 func TestOpenAICodec_ChatCompletionsChunkRestored(t *testing.T) {
 	codec := newOpenAICodec(map[string]string{"Nicole": "Priya"})
 	out := string(codec.transformEvent(sseLines(
-		`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hi Nicole"}}]}` + "\n\n")))
+		`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hi Nicole!"}}]}` + "\n\n")))
 
 	if strings.Contains(out, "Nicole") {
 		t.Errorf("chat.completion.chunk not restored — dummy leaked to client: %s", out)
@@ -666,10 +666,47 @@ func TestCodecForProvider_OpenAICompatibleProvidersRestoreChatChunks(t *testing.
 		t.Run(name, func(t *testing.T) {
 			codec := codecForProvider(&p, map[string]string{"Nicole": "Priya"})
 			out := string(codec.transformEvent(sseLines(
-				`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hi Nicole"}}]}` + "\n\n")))
+				`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"Hi Nicole!"}}]}` + "\n\n")))
 			if strings.Contains(out, "Nicole") || !strings.Contains(out, "Priya") {
 				t.Errorf("dummy value not restored for %s stream: %s", name, out)
 			}
 		})
+	}
+}
+
+// A dummy inside an ordinary word must not be restored in a stream, even when
+// the word is split across deltas ("Li" | "nux") or the dummy is the last
+// thing in a delta and the next delta continues the word.
+func TestAnthropicCodec_DummyInsideWordNotRestored(t *testing.T) {
+	codec := newAnthropicCodec(map[string]string{"Li": "Wong"})
+	delta := func(s string) []byte {
+		return codec.transformEvent(sseLines(
+			"event: content_block_delta\n" +
+				`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + s + `"}}` + "\n\n"))
+	}
+	var raw strings.Builder
+	for _, s := range []string{"Run Li", "nux, ask Li", " now; xLi", "!"} {
+		raw.Write(delta(s))
+	}
+	raw.Write(codec.transformEvent(sseLines(
+		"event: content_block_stop\n" +
+			`data: {"type":"content_block_stop","index":0}` + "\n\n")))
+	if got, want := deltaPayloads(t, raw.String()), "Run Linux, ask Wong now; xLi!"; got != want {
+		t.Errorf("client-assembled deltas = %q, want %q", got, want)
+	}
+}
+
+// A dummy held at the end of a delta because the next character is unknown
+// must still be restored when the stream ends right after it.
+func TestAnthropicCodec_DummyAtEndOfStreamRestored(t *testing.T) {
+	codec := newAnthropicCodec(map[string]string{"Li": "Wong"})
+	ev := codec.transformEvent(sseLines(
+		"event: content_block_delta\n" +
+			`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello Li"}}` + "\n\n"))
+	stop := codec.transformEvent(sseLines(
+		"event: content_block_stop\n" +
+			`data: {"type":"content_block_stop","index":0}` + "\n\n"))
+	if got, want := deltaPayloads(t, string(ev)+string(stop)), "Hello Wong"; got != want {
+		t.Errorf("client-assembled deltas = %q, want %q", got, want)
 	}
 }

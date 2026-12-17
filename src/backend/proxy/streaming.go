@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/dataiku/kiji-proxy/src/backend/processor"
@@ -139,14 +140,14 @@ type streamCodec interface {
 // accumulated for audit logging. Codecs embed it so they only implement their
 // own event grammar.
 type restoreCore struct {
-	keys         []string          // dummy values, longest-first
-	vals         map[string]string // dummy → original
-	jsonVals     map[string]string // dummy → original, JSON-string-escaped
-	replacer     *strings.Replacer // single-pass plain restorer (audit / final flush)
-	jsonReplacer *strings.Replacer // single-pass restorer with JSON-escaped originals
-	keep         int               // longest dummy length - 1 (max possible hold-back)
-	restored     strings.Builder   // transformed deltas/tails, excluding repeated done payloads
-	masked       strings.Builder   // raw model output (pre-restore), accumulated for logging
+	keys         []string            // dummy values, longest-first
+	vals         map[string]string   // dummy → original
+	jsonVals     map[string]string   // dummy → original, JSON-string-escaped
+	replacer     *processor.Restorer // single-pass plain restorer (audit / final flush)
+	jsonReplacer *processor.Restorer // single-pass restorer with JSON-escaped originals
+	keep         int                 // longest dummy length - 1 (max possible hold-back)
+	restored     strings.Builder     // transformed deltas/tails, excluding repeated done payloads
+	masked       strings.Builder     // raw model output (pre-restore), accumulated for logging
 }
 
 // jsonEscapeString returns s escaped as JSON string content (without the
@@ -221,11 +222,24 @@ func (c *restoreCore) restoreJSON(text string) string {
 // rune boundaries so multi-byte characters are never corrupted.
 func (c *restoreCore) streamRestore(buf string, jsonCtx bool) (emit, hold string) {
 	defer func() { c.restored.WriteString(emit) }()
+	rs := c.replacer
 	vals := c.vals
 	if jsonCtx {
 		vals = c.jsonVals
 	}
+	// A held tail may start with a context marker: the raw rune that preceded
+	// it, already emitted, kept only so the word-boundary check still sees it.
+	prev, buf := splitCarryContext(buf)
 	var out strings.Builder
+	// held returns the raw tail to keep, prefixed with the preceding letter or
+	// digit (if any) so a dummy that begins the tail is not mistaken for the
+	// start of a word once the next delta arrives.
+	held := func(rest string) string {
+		if unicode.IsLetter(prev) || unicode.IsDigit(prev) {
+			return carryContextMark + string(prev) + rest
+		}
+		return rest
+	}
 	i := 0
 	for i < len(buf) {
 		rest := buf[i:]
@@ -233,32 +247,46 @@ func (c *restoreCore) streamRestore(buf string, jsonCtx bool) (emit, hold string
 		// remains is a proper prefix of some dummy, hold it raw.
 		for _, k := range c.keys {
 			if len(rest) < len(k) && strings.HasPrefix(k, rest) {
-				return out.String(), rest
+				return out.String(), held(rest)
 			}
 		}
-		// Complete dummy at this position: emit its original (longest wins).
-		matched := false
-		for _, k := range c.keys {
-			if strings.HasPrefix(rest, k) {
-				out.WriteString(vals[k])
-				i += len(k)
-				matched = true
-				break
-			}
+		// Complete dummy at this position, delimited by non-word characters:
+		// emit its original (longest wins). A dummy ending a word character
+		// exactly at the end of the buffer waits for the next character.
+		k, st := rs.Match(rest, prev, false)
+		if st == processor.Undecided {
+			return out.String(), held(rest)
 		}
-		if matched {
+		if st == processor.Matched {
+			out.WriteString(vals[k])
+			i += len(k)
+			prev, _ = utf8.DecodeLastRuneInString(k)
 			continue
 		}
 		// No match: emit one rune. An incomplete trailing rune (a multi-byte
 		// character split across deltas) is held back, never emitted truncated.
 		r, size := utf8.DecodeRuneInString(rest)
 		if r == utf8.RuneError && size == 1 && !utf8.FullRuneInString(rest) {
-			return out.String(), rest
+			return out.String(), held(rest)
 		}
 		out.WriteString(rest[:size])
 		i += size
+		prev = r
 	}
 	return out.String(), ""
+}
+
+// carryContextMark prefixes a held tail whose first rune is context only.
+const carryContextMark = "\x00"
+
+// splitCarryContext strips the context prefix from a held tail, returning the
+// preceding rune (0 if none) and the raw text to scan.
+func splitCarryContext(buf string) (rune, string) {
+	if !strings.HasPrefix(buf, carryContextMark) {
+		return 0, buf
+	}
+	r, size := utf8.DecodeRuneInString(buf[len(carryContextMark):])
+	return r, buf[len(carryContextMark)+size:]
 }
 
 // flushCarry restores a raw held-back tail in full — used when its channel
@@ -266,10 +294,11 @@ func (c *restoreCore) streamRestore(buf string, jsonCtx bool) (emit, hold string
 // complete a partial placeholder.
 func (c *restoreCore) flushCarry(raw string, jsonCtx bool) string {
 	var emitted string
+	prev, raw := splitCarryContext(raw)
 	if jsonCtx {
-		emitted = c.restoreJSON(raw)
+		emitted = c.jsonReplacer.ReplaceAfter(raw, prev)
 	} else {
-		emitted = c.restore(raw)
+		emitted = c.replacer.ReplaceAfter(raw, prev)
 	}
 	c.restored.WriteString(emitted)
 	return emitted

@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	pii "github.com/dataiku/kiji-proxy/src/backend/pii/detectors"
 	"github.com/dataiku/kiji-proxy/src/backend/providers"
@@ -78,18 +80,103 @@ func (rp *ResponseProcessor) RestorePII(text string, maskedToOriginal map[string
 	return BuildRestorer(maskedToOriginal).Replace(text)
 }
 
-// BuildRestorer builds a single-pass replacer that maps each masked (dummy)
+// Restorer maps masked (dummy) values back to their originals in one
+// simultaneous pass, only at word boundaries. Build it with BuildRestorer.
+type Restorer struct {
+	keys []string          // dummies, longest-first
+	vals map[string]string // dummy -> original
+}
+
+// isWordRune reports whether r is a letter or digit (Unicode-aware).
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+
+// MatchStatus is the outcome of Restorer.Match.
+type MatchStatus int
+
+const (
+	// NoMatch: no dummy applies at this position.
+	NoMatch MatchStatus = iota
+	// Matched: a dummy applies and fully delimited.
+	Matched
+	// Undecided: a dummy ends exactly at the end of the text and is a word
+	// character, so whether it is a whole word depends on the next character.
+	Undecided
+)
+
+// Match reports whether a dummy starts at the beginning of rest. prev is the
+// rune immediately before rest in the original text (0 if none). final says
+// rest runs to the true end of the text, so no further character can follow.
+// A dummy whose first (last) rune is a letter or digit only matches when the
+// rune before (after) it is not a letter or digit, so a dummy such as "Li"
+// is not restored inside "Linux". Longest dummy first; a shorter one is tried
+// when a longer one fails its boundary.
+func (r *Restorer) Match(rest string, prev rune, final bool) (string, MatchStatus) {
+	for _, k := range r.keys {
+		if !strings.HasPrefix(rest, k) {
+			continue
+		}
+		first, _ := utf8.DecodeRuneInString(k)
+		if isWordRune(first) && isWordRune(prev) {
+			continue
+		}
+		last, _ := utf8.DecodeLastRuneInString(k)
+		if isWordRune(last) {
+			after := rest[len(k):]
+			if after == "" {
+				if !final {
+					return k, Undecided
+				}
+			} else if next, _ := utf8.DecodeRuneInString(after); isWordRune(next) {
+				continue
+			}
+		}
+		return k, Matched
+	}
+	return "", NoMatch
+}
+
+// Original returns the original for a dummy returned by Match.
+func (r *Restorer) Original(dummy string) string { return r.vals[dummy] }
+
+// Replace restores every delimited dummy in text.
+func (r *Restorer) Replace(text string) string {
+	return r.ReplaceAfter(text, 0)
+}
+
+// ReplaceAfter is Replace for text preceded by the rune prev.
+func (r *Restorer) ReplaceAfter(text string, prev rune) string {
+	var out strings.Builder
+	out.Grow(len(text))
+	for i := 0; i < len(text); {
+		if k, st := r.Match(text[i:], prev, true); st == Matched {
+			out.WriteString(r.vals[k])
+			i += len(k)
+			prev, _ = utf8.DecodeLastRuneInString(k)
+			continue
+		}
+		c, size := utf8.DecodeRuneInString(text[i:])
+		out.WriteString(text[i : i+size])
+		i += size
+		prev = c
+	}
+	return out.String()
+}
+
+// BuildRestorer builds a single-pass restorer that maps each masked (dummy)
 // value back to its original.
 //
 // It must be a single simultaneous pass, not a sequence of ReplaceAll calls:
 // a generated dummy can coincide with a real original from another mapping
 // (e.g. "Priya"→"Nicole" alongside "Claude"→"Priya"). Sequential replacement
 // chains — restoring "Nicole"→"Priya" and then re-replacing that "Priya"→
-// "Claude" — corrupting the output. strings.Replacer scans the input once and
+// "Claude" — corrupting the output. The restorer scans the input once and
 // never re-examines what it has emitted, so restored text is never
 // re-substituted. Keys are ordered longest-first so that when one dummy is a
 // prefix of another the longer match wins.
-func BuildRestorer(maskedToOriginal map[string]string) *strings.Replacer {
+//
+// A dummy is only restored on word boundaries: a short dummy such as "Li"
+// must not be replaced inside an ordinary word like "Linux".
+func BuildRestorer(maskedToOriginal map[string]string) *Restorer {
 	keys := make([]string, 0, len(maskedToOriginal))
 	for masked := range maskedToOriginal {
 		if masked == "" {
@@ -98,10 +185,10 @@ func BuildRestorer(maskedToOriginal map[string]string) *strings.Replacer {
 		keys = append(keys, masked)
 	}
 	sort.Slice(keys, func(i, j int) bool { return len(keys[i]) > len(keys[j]) })
-
-	pairs := make([]string, 0, len(keys)*2)
-	for _, masked := range keys {
-		pairs = append(pairs, masked, maskedToOriginal[masked])
+	// Copy the mapping: callers may mutate theirs while a stream is in flight.
+	vals := make(map[string]string, len(keys))
+	for _, k := range keys {
+		vals[k] = maskedToOriginal[k]
 	}
-	return strings.NewReplacer(pairs...)
+	return &Restorer{keys: keys, vals: vals}
 }
