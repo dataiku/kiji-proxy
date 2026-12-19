@@ -111,6 +111,13 @@ type sniffedBody struct {
 	io.Closer
 }
 
+// sseData returns the payload of an SSE data line. The space after the colon
+// is optional, so both "data: x" and "data:x" are accepted.
+func sseData(line []byte) ([]byte, bool) {
+	data, ok := bytes.CutPrefix(bytes.TrimRight(line, "\r\n"), []byte("data:"))
+	return bytes.TrimPrefix(data, []byte(" ")), ok
+}
+
 // streamCodec restores masked PII inside one provider's SSE token stream. The
 // engine below (streamSSEResponse) owns the transport-level framing and event
 // splitting; a codec only knows how to rewrite a single, complete SSE event for
