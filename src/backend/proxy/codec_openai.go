@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -51,9 +50,8 @@ func (c *openaiCodec) transformEvent(lines [][]byte) []byte {
 	dataIdx := -1
 	var raw []byte
 	for i, ln := range lines {
-		t := bytes.TrimRight(ln, "\r\n")
-		if bytes.HasPrefix(t, []byte("data: ")) {
-			raw = t[len("data: "):]
+		if data, ok := sseData(ln); ok {
+			raw = data
 			dataIdx = i
 			break
 		}
