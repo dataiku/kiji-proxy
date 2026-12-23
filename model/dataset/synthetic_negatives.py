@@ -1485,6 +1485,7 @@ def generate(
                 "text": text,
                 "privacy_mask": mask,
                 "coreferences": [],
+                "label_repeats": False,
                 "language": loc.language,
                 "country": loc.country,
                 "source": f"synthetic_negatives_{loc.code}",
