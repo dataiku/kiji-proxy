@@ -99,13 +99,16 @@ def convert_sample_to_labelstudio(sample: dict[str, Any]) -> dict[str, Any]:
     Convert a single reviewed sample to Label Studio prediction format.
 
     Args:
-        sample: Dictionary with 'text', 'privacy_mask', and 'coreferences' keys
+        sample: Dictionary with 'text', 'privacy_mask', and 'coreferences' keys.
+            Set 'label_repeats' to False when 'privacy_mask' already lists every
+            PII occurrence.
 
     Returns:
         Label Studio format dictionary with 'data' and 'predictions'
     """
     text = sample["text"]
     privacy_mask = sample["privacy_mask"]
+    longest_first = sorted(privacy_mask, key=lambda m: len(m["value"]), reverse=True)
     coreferences = sample.get("coreferences", [])
 
     # Track which positions we've already used to avoid duplicates
@@ -145,37 +148,43 @@ def convert_sample_to_labelstudio(sample: dict[str, Any]) -> dict[str, Any]:
         labelled_spans.append((start_pos, end_pos))
         entity_id_counter += 1
 
-    # First pass: one entity per privacy mask item. Offsets given with the item
-    # are used when they match the text; otherwise the first unused occurrence.
-    for mask_item in privacy_mask:
-        value = mask_item["value"]
-        label = mask_item["label"]
+    label_repeats = sample.get("label_repeats", True)
+    items_by_value: dict[str, list[dict[str, Any]]] = {}
+    for mask_item in longest_first:
+        items_by_value.setdefault(mask_item["value"], []).append(mask_item)
 
-        start = mask_item.get("start")
-        end = mask_item.get("end")
-        if (
-            isinstance(start, int)
-            and isinstance(end, int)
-            and text[start:end] == value
-            and start not in used_positions
-            and not _overlaps(start, end, labelled_spans)
-        ):
-            add_entity(start, value, label)
-            continue
+    for value, mask_items in items_by_value.items():
+        # Offsets given with an item are used when they match the text;
+        # otherwise the first unused occurrence.
+        unplaced = []
+        for mask_item in mask_items:
+            start = mask_item.get("start")
+            end = mask_item.get("end")
+            if (
+                isinstance(start, int)
+                and isinstance(end, int)
+                and text[start:end] == value
+                and start not in used_positions
+                and not _overlaps(start, end, labelled_spans)
+            ):
+                add_entity(start, value, mask_item["label"])
+            else:
+                unplaced.append(mask_item["label"])
 
-        for start_pos in find_all_occurrences(text, value):
-            # Skip if we've already used this exact position
-            if start_pos in used_positions:
-                continue
-            add_entity(start_pos, value, label)
-            break
+        for label in unplaced:
+            for start_pos in find_all_occurrences(text, value):
+                # Skip if we've already used this exact position
+                if start_pos in used_positions or _overlaps(
+                    start_pos, start_pos + len(value), labelled_spans
+                ):
+                    continue
+                add_entity(start_pos, value, label)
+                break
 
-    # Second pass: later whole-word repeats of the same value get the same
-    # label. Without this, "Frau Müller" after a labelled "Müller" was
-    # trained as non-PII.
-    for mask_item in privacy_mask:
-        value = mask_item["value"]
-        if not is_repeatable_value(value):
+        # Later whole-word repeats of the same value get the same label.
+        # Without this, "Frau Müller" after a labelled "Müller" was trained as
+        # non-PII.
+        if not label_repeats or not is_repeatable_value(value):
             continue
         for start_pos in find_whole_word_occurrences(text, value):
             end_pos = start_pos + len(value)
@@ -183,7 +192,7 @@ def convert_sample_to_labelstudio(sample: dict[str, Any]) -> dict[str, Any]:
                 start_pos, end_pos, labelled_spans
             ):
                 continue
-            add_entity(start_pos, value, mask_item["label"])
+            add_entity(start_pos, value, mask_items[0]["label"])
 
     # Now add entities for coreference mentions that aren't in privacy_mask
     # Also track which mentions map to which entity IDs for relation creation
