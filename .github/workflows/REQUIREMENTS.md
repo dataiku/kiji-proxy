@@ -130,6 +130,7 @@ All other credentials live in environments — see §2. No PATs are required any
 | `release.yml` (create-release) | same as above (needs all 3 builds) | `contents: write` | — | `GITHUB_TOKEN` | `ubuntu-latest` |
 | `release.yml` (publish-homebrew-tap) | same as above (needs `create-release`); skips alpha/beta/rc | `contents: read` | `Homebrew Release` | `HOMEBREW_TAP_APP_PRIVATE_KEY`, `vars.HOMEBREW_TAP_APP_CLIENT_ID` (env-scoped) | `ubuntu-latest` |
 | `lint-and-test.yml` | `push`/`pull_request` on `main`/`develop` | default | — | — | `ubuntu-latest` (×5 jobs) |
+| `python-tests.yml` | `pull_request` on `main`/`develop` changing `model/**`, `tests/**`, Python dependency or version files, or the workflow itself | `contents: read` | — | — | `ubuntu-latest` |
 | `semantic-pr.yml` | `pull_request`: opened/edited/synchronize/reopened | `pull-requests: write` (read-only on fork PRs), `contents: read` | — | `GITHUB_TOKEN` | `ubuntu-latest` |
 | `cleanup-artifacts.yml` | daily 02:00 UTC, `workflow_dispatch` | `actions: write` | — | — | `ubuntu-latest` |
 | `cla.yml` | `issue_comment: created`, `pull_request_target` | `actions: write`, `contents: write`, `pull-requests: write`, `statuses: write` | — | `GITHUB_TOKEN` | `ubuntu-latest` |
