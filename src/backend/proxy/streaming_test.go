@@ -759,6 +759,28 @@ func TestAnthropicCodec_DummyAfterJSONEscapeRestored(t *testing.T) {
 	}
 }
 
+// The character after a dummy may be a JSON escape too, possibly split between
+// two deltas: only an escaped letter or digit continues the word.
+func TestAnthropicCodec_DummyBeforeJSONEscape(t *testing.T) {
+	mapping := map[string]string{"Li": "Wong"}
+	for _, tc := range []struct {
+		deltas []string
+		want   string
+	}{
+		{[]string{`{"a":"Li\u00e9"}`}, `{"a":"Li\u00e9"}`},
+		{[]string{`{"a":"Li\`, `u00e9"}`}, `{"a":"Li\u00e9"}`},
+		{[]string{`{"a":"Li\u00`, `e9"}`}, `{"a":"Li\u00e9"}`},
+		{[]string{`{"a":"Li\u002c Li\n"}`}, `{"a":"Wong\u002c Wong\n"}`},
+		{[]string{`{"a":"Li\u0`, `02c"}`}, `{"a":"Wong\u002c"}`},
+		{[]string{`{"a":"Li\`, `n"}`}, `{"a":"Wong\n"}`},
+		{[]string{`{"a":"Li\`}, `{"a":"Wong\`},
+	} {
+		if got := anthropicStream(t, mapping, deltaTypeInputJSON, tc.deltas...); got != tc.want {
+			t.Errorf("%q: got %q, want %q", tc.deltas, got, tc.want)
+		}
+	}
+}
+
 func TestAnthropicCodec_LeftBoundaryAcrossDeltas(t *testing.T) {
 	mapping := map[string]string{"Li": "Wong", "123": "777"}
 	for _, deltas := range [][]string{{"x", "Li!"}, {"id 9", "123 ok"}} {

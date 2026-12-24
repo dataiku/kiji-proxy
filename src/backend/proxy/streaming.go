@@ -241,8 +241,8 @@ func (c *restoreCore) streamRestore(buf string, jsonCtx bool, left *processor.Bo
 			}
 		}
 		// Complete dummy at this position, delimited by non-word characters:
-		// emit its original (longest wins). A dummy ending a word character
-		// exactly at the end of the buffer waits for the next character.
+		// emit its original (longest wins). A dummy ending in a word character
+		// at the end of the buffer (or before a cut-off escape) waits for more.
 		k, st := rs.Match(rest, left.Word(), false)
 		if st == processor.Undecided {
 			return out.String(), rest

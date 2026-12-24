@@ -305,6 +305,9 @@ func TestRestorePII_WordBoundaries(t *testing.T) {
 		{"digit adjacent", "Li2 and 2Li", "Li2 and 2Li"},
 		{"non-word edge dummy inside text", "x(555)x", "x(999)x"},
 		{"unicode letter adjacent", "Lié and éLi", "Lié and éLi"},
+		{"escaped letter adjacent", `{"a":"Li\u00e9"}`, `{"a":"Li\u00e9"}`},
+		{"escaped punctuation adjacent", `{"a":"Li\u002c Li\n"}`, `{"a":"Wong\u002c Wong\n"}`},
+		{"backslash that is no JSON escape", `C:\Li\Docs C:\Li\users Li\u00`, `C:\Wong\Docs C:\Wong\users Wong\u00`},
 	}
 	for _, tt := range tests {
 		if got := rp.RestorePII(tt.in, mapping); got != tt.want {

@@ -142,6 +142,36 @@ func (b *Boundary) advance(r rune) {
 // Word reports whether the preceding text ends in a letter or digit.
 func (b *Boundary) Word() bool { return b.word }
 
+// startsWithWord reports whether after, the text following a dummy, starts with
+// a letter or digit. A \uXXXX escape is read as the character it stands for; a
+// backslash starting anything else (\n, \", a Windows path) is a delimiter.
+// known is false when after ends before that can be told.
+func startsWithWord(after string) (word, known bool) {
+	if after == "" {
+		return false, false
+	}
+	if after[0] != '\\' {
+		next, _ := utf8.DecodeRuneInString(after)
+		return isWordRune(next), true
+	}
+	hex, isUnicode := strings.CutPrefix(after, `\u`)
+	if !isUnicode {
+		return false, after != `\`
+	}
+	var code rune
+	for i := 0; i < 4; i++ {
+		if i == len(hex) {
+			return false, false
+		}
+		d, err := strconv.ParseUint(hex[i:i+1], 16, 8)
+		if err != nil {
+			return false, true // not an escape after all
+		}
+		code = code<<4 | rune(d)
+	}
+	return isWordRune(code), true
+}
+
 // MatchStatus is the outcome of Restorer.Match.
 type MatchStatus int
 
@@ -150,8 +180,9 @@ const (
 	NoMatch MatchStatus = iota
 	// Matched: a dummy applies and fully delimited.
 	Matched
-	// Undecided: a dummy ends exactly at the end of the text and is a word
-	// character, so whether it is a whole word depends on the next character.
+	// Undecided: a dummy ending in a word character is followed by nothing or by
+	// an incomplete JSON escape, so whether it is a whole word depends on the
+	// text still to come.
 	Undecided
 )
 
@@ -173,12 +204,11 @@ func (r *Restorer) Match(rest string, afterWord, final bool) (string, MatchStatu
 		}
 		last, _ := utf8.DecodeLastRuneInString(k)
 		if isWordRune(last) {
-			after := rest[len(k):]
-			if after == "" {
-				if !final {
-					return k, Undecided
-				}
-			} else if next, _ := utf8.DecodeRuneInString(after); isWordRune(next) {
+			word, known := startsWithWord(rest[len(k):])
+			if !known && !final {
+				return k, Undecided
+			}
+			if word {
 				continue
 			}
 		}
