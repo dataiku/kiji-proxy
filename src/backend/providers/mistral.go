@@ -142,7 +142,7 @@ func maskMistralThinking(content interface{}, maskPIIInText maskPIIInTextType, m
 		}
 		// "thinking" is itself an array of content parts.
 		if thinking, ok := partMap["thinking"].([]interface{}); ok {
-			maskChatMessageContent(map[string]interface{}{"content": thinking}, maskPIIInText, maskedToOriginal, entities)
+			maskChatMessageContent(map[string]interface{}{messageContentKey: thinking}, maskPIIInText, maskedToOriginal, entities)
 		}
 	}
 }
