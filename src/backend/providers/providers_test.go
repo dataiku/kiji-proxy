@@ -1384,6 +1384,82 @@ func TestMistralProvider_ExtractRequestText(t *testing.T) {
 	}
 }
 
+func TestMistralProvider_ExtractRequestText_Thinking(t *testing.T) {
+	p := NewMistralProvider("api.mistral.ai", "key", nil)
+
+	data := makeOpenAIRequest([]map[string]interface{}{
+		{"role": "assistant", "content": []interface{}{
+			map[string]interface{}{"type": "thinking", "thinking": []interface{}{
+				map[string]interface{}{"type": "text", "text": "Reasoning step"},
+			}},
+			map[string]interface{}{"type": "text", "text": "Final answer"},
+		}},
+	})
+	got, err := p.ExtractRequestText(data)
+	if err != nil {
+		t.Fatalf("ExtractRequestText() error = %v", err)
+	}
+	if want := "Reasoning step\nFinal answer\n"; got != want {
+		t.Errorf("ExtractRequestText() = %q, want %q", got, want)
+	}
+}
+
+// A client that replays a restored assistant message must not send the original
+// PII in its reasoning back to Mistral.
+func TestMistralProvider_ThinkingRoundTrip(t *testing.T) {
+	p := NewMistralProvider("api.mistral.ai", "key", nil)
+	boolFalse := func() bool { return false }
+
+	response := makeOpenAIResponse([]map[string]interface{}{
+		{"message": map[string]interface{}{"role": "assistant", "content": []interface{}{
+			map[string]interface{}{"type": "thinking", "thinking": []interface{}{
+				map[string]interface{}{"type": "text", "text": "User is Bob"},
+				map[string]interface{}{"type": "reference", "reference_ids": []interface{}{1}},
+			}},
+			map[string]interface{}{"type": "text", "text": "Hello Bob"},
+		}}},
+	})
+	restore := func(text string, m map[string]string) string {
+		for masked, original := range m {
+			text = strings.ReplaceAll(text, masked, original)
+		}
+		return text
+	}
+	if err := p.RestoreMaskedResponse(response, map[string]string{"Bob": "Alice"}, "", restore, boolFalse, boolFalse, boolFalse); err != nil {
+		t.Fatalf("RestoreMaskedResponse() error = %v", err)
+	}
+	message := response["choices"].([]interface{})[0].(map[string]interface{})["message"].(map[string]interface{})
+	parts := message["content"].([]interface{})
+	thinking := parts[0].(map[string]interface{})["thinking"].([]interface{})
+	if got := thinking[0].(map[string]interface{})["text"]; got != "User is Alice" {
+		t.Fatalf("restored thinking[0].text = %q, want %q", got, "User is Alice")
+	}
+
+	mask := func(text string, _ string) (string, map[string]string, []pii.Entity) {
+		return strings.ReplaceAll(text, "Alice", "Bob"), map[string]string{"Bob": "Alice"}, []pii.Entity{{Text: "Alice", Label: "FIRSTNAME"}}
+	}
+	request := makeOpenAIRequest([]map[string]interface{}{message})
+	mapping, entities, err := p.CreateMaskedRequest(request, mask)
+	if err != nil {
+		t.Fatalf("CreateMaskedRequest() error = %v", err)
+	}
+	if got := thinking[0].(map[string]interface{})["text"]; got != "User is Bob" {
+		t.Errorf("masked thinking[0].text = %q, want %q", got, "User is Bob")
+	}
+	if got := thinking[1].(map[string]interface{})["type"]; got != "reference" {
+		t.Errorf("thinking[1].type = %q, want %q", got, "reference")
+	}
+	if got := parts[1].(map[string]interface{})["text"]; got != "Hello Bob" {
+		t.Errorf("masked parts[1].text = %q, want %q", got, "Hello Bob")
+	}
+	if len(*entities) != 2 {
+		t.Errorf("entities = %d, want 2", len(*entities))
+	}
+	if got := mapping["Bob"]; got != "Alice" {
+		t.Errorf("mapping[Bob] = %q, want %q", got, "Alice")
+	}
+}
+
 func TestMistralProvider_ExtractResponseText(t *testing.T) {
 	p := NewMistralProvider("api.mistral.ai", "key", nil)
 
@@ -1397,6 +1473,225 @@ func TestMistralProvider_ExtractResponseText(t *testing.T) {
 	if got != "Hello from Mistral\n" {
 		t.Errorf("ExtractResponseText() = %q, want %q", got, "Hello from Mistral\n")
 	}
+}
+
+func TestMistralProvider_ExtractResponseText_ContentArray(t *testing.T) {
+	p := NewMistralProvider("api.mistral.ai", "key", nil)
+
+	t.Run("extracts text parts and skips non-text parts", func(t *testing.T) {
+		data := makeOpenAIResponse([]map[string]interface{}{
+			{
+				"message": map[string]interface{}{
+					"role": "assistant",
+					"content": []interface{}{
+						map[string]interface{}{"type": "text", "text": "Hello from Mistral"},
+						map[string]interface{}{"type": "image_url", "image_url": map[string]interface{}{"url": "https://example.com/img.png"}},
+						map[string]interface{}{"type": "text", "text": "Second part"},
+					},
+				},
+			},
+		})
+		got, err := p.ExtractResponseText(data)
+		if err != nil {
+			t.Fatalf("ExtractResponseText() error = %v", err)
+		}
+		want := "Hello from Mistral\nSecond part\n"
+		if got != want {
+			t.Errorf("ExtractResponseText() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("extracts Magistral thinking and text blocks", func(t *testing.T) {
+		data := makeOpenAIResponse([]map[string]interface{}{
+			{
+				"message": map[string]interface{}{
+					"role": "assistant",
+					"content": []interface{}{
+						map[string]interface{}{
+							"type": "thinking",
+							"thinking": []interface{}{
+								map[string]interface{}{"type": "text", "text": "Reasoning step"},
+							},
+						},
+						map[string]interface{}{"type": "text", "text": "Final answer"},
+					},
+				},
+			},
+		})
+		got, err := p.ExtractResponseText(data)
+		if err != nil {
+			t.Fatalf("ExtractResponseText() error = %v", err)
+		}
+		want := "Reasoning step\nFinal answer\n"
+		if got != want {
+			t.Errorf("ExtractResponseText() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("extracts thinking-only content array", func(t *testing.T) {
+		data := makeOpenAIResponse([]map[string]interface{}{
+			{
+				"message": map[string]interface{}{
+					"role": "assistant",
+					"content": []interface{}{
+						map[string]interface{}{
+							"type": "thinking",
+							"thinking": []interface{}{
+								map[string]interface{}{"type": "text", "text": "Only thinking"},
+							},
+						},
+					},
+				},
+			},
+		})
+		got, err := p.ExtractResponseText(data)
+		if err != nil {
+			t.Fatalf("ExtractResponseText() error = %v", err)
+		}
+		want := "Only thinking\n"
+		if got != want {
+			t.Errorf("ExtractResponseText() = %q, want %q", got, want)
+		}
+	})
+}
+
+func TestMistralProvider_RestoreMaskedResponse_ContentArray(t *testing.T) {
+	p := NewMistralProvider("api.mistral.ai", "key", nil)
+
+	restore := func(text string, m map[string]string) string {
+		for k, v := range m {
+			text = strings.ReplaceAll(text, k, v)
+		}
+		return text
+	}
+	boolFalse := func() bool { return false }
+	boolTrue := func() bool { return true }
+
+	t.Run("restores PII in array content parts", func(t *testing.T) {
+		data := makeOpenAIResponse([]map[string]interface{}{
+			{
+				"message": map[string]interface{}{
+					"role": "assistant",
+					"content": []interface{}{
+						map[string]interface{}{"type": "text", "text": "Hello [PERSON_1]!"},
+						map[string]interface{}{"type": "image_url", "image_url": map[string]interface{}{"url": "https://example.com/img.png"}},
+						map[string]interface{}{"type": "text", "text": "Email: [EMAIL_1]"},
+					},
+				},
+			},
+		})
+		mappings := map[string]string{
+			"[PERSON_1]": "Alice",
+			"[EMAIL_1]":  "alice@example.com",
+		}
+
+		if err := p.RestoreMaskedResponse(data, mappings, "", restore, boolFalse, boolFalse, boolFalse); err != nil {
+			t.Fatalf("RestoreMaskedResponse() error = %v", err)
+		}
+
+		choices := data["choices"].([]interface{})
+		msg := choices[0].(map[string]interface{})["message"].(map[string]interface{})
+		parts := msg["content"].([]interface{})
+		if got := parts[0].(map[string]interface{})["text"]; got != "Hello Alice!" {
+			t.Errorf("parts[0].text = %q, want %q", got, "Hello Alice!")
+		}
+		if got := parts[1].(map[string]interface{})["type"]; got != "image_url" {
+			t.Errorf("parts[1].type = %q, want %q", got, "image_url")
+		}
+		if got := parts[2].(map[string]interface{})["text"]; got != "Email: alice@example.com" {
+			t.Errorf("parts[2].text = %q, want %q", got, "Email: alice@example.com")
+		}
+	})
+
+	t.Run("restores PII in thinking and text blocks and adds notice once to last text part", func(t *testing.T) {
+		data := makeOpenAIResponse([]map[string]interface{}{
+			{
+				"message": map[string]interface{}{
+					"role": "assistant",
+					"content": []interface{}{
+						map[string]interface{}{
+							"type": "thinking",
+							"thinking": []interface{}{
+								map[string]interface{}{"type": "text", "text": "User is [PERSON_1]"},
+							},
+						},
+						map[string]interface{}{"type": "text", "text": "Hello [PERSON_1]"},
+						map[string]interface{}{"type": "text", "text": "Contact [EMAIL_1]"},
+					},
+				},
+			},
+		})
+		mappings := map[string]string{
+			"[PERSON_1]": "Alice",
+			"[EMAIL_1]":  "alice@example.com",
+		}
+
+		if err := p.RestoreMaskedResponse(data, mappings, " [notice]", restore, boolFalse, boolFalse, boolTrue); err != nil {
+			t.Fatalf("RestoreMaskedResponse() error = %v", err)
+		}
+
+		choices := data["choices"].([]interface{})
+		msg := choices[0].(map[string]interface{})["message"].(map[string]interface{})
+		parts := msg["content"].([]interface{})
+		thinkingParts := parts[0].(map[string]interface{})["thinking"].([]interface{})
+		if got := thinkingParts[0].(map[string]interface{})["text"]; got != "User is Alice" {
+			t.Errorf("thinking[0].text = %q, want %q", got, "User is Alice")
+		}
+		if got := parts[1].(map[string]interface{})["text"]; got != "Hello Alice" {
+			t.Errorf("parts[1].text = %q, want %q", got, "Hello Alice")
+		}
+		if got := parts[2].(map[string]interface{})["text"]; got != "Contact alice@example.com [notice]" {
+			t.Errorf("parts[2].text = %q, want %q", got, "Contact alice@example.com [notice]")
+		}
+	})
+
+	t.Run("restores PII in thinking-only content array without adding notice to thinking", func(t *testing.T) {
+		data := makeOpenAIResponse([]map[string]interface{}{
+			{
+				"message": map[string]interface{}{
+					"role": "assistant",
+					"content": []interface{}{
+						map[string]interface{}{
+							"type": "thinking",
+							"thinking": []interface{}{
+								map[string]interface{}{"type": "text", "text": "Thinking about [PERSON_1]"},
+							},
+						},
+					},
+				},
+			},
+		})
+		mappings := map[string]string{"[PERSON_1]": "Alice"}
+
+		if err := p.RestoreMaskedResponse(data, mappings, " [notice]", restore, boolFalse, boolFalse, boolTrue); err != nil {
+			t.Fatalf("RestoreMaskedResponse() error = %v", err)
+		}
+
+		choices := data["choices"].([]interface{})
+		msg := choices[0].(map[string]interface{})["message"].(map[string]interface{})
+		parts := msg["content"].([]interface{})
+		thinkingParts := parts[0].(map[string]interface{})["thinking"].([]interface{})
+		if got := thinkingParts[0].(map[string]interface{})["text"]; got != "Thinking about Alice" {
+			t.Errorf("thinking[0].text = %q, want %q", got, "Thinking about Alice")
+		}
+	})
+
+	t.Run("returns error when array content has no text parts", func(t *testing.T) {
+		data := makeOpenAIResponse([]map[string]interface{}{
+			{
+				"message": map[string]interface{}{
+					"role": "assistant",
+					"content": []interface{}{
+						map[string]interface{}{"type": "image_url", "image_url": map[string]interface{}{"url": "https://example.com/img.png"}},
+					},
+				},
+			},
+		})
+
+		if err := p.RestoreMaskedResponse(data, map[string]string{}, "", restore, boolFalse, boolFalse, boolFalse); err == nil {
+			t.Fatal("RestoreMaskedResponse() error = nil, want non-nil error")
+		}
+	})
 }
 
 func TestMistralProvider_SetAuthHeaders(t *testing.T) {
