@@ -1384,6 +1384,82 @@ func TestMistralProvider_ExtractRequestText(t *testing.T) {
 	}
 }
 
+func TestMistralProvider_ExtractRequestText_Thinking(t *testing.T) {
+	p := NewMistralProvider("api.mistral.ai", "key", nil)
+
+	data := makeOpenAIRequest([]map[string]interface{}{
+		{"role": "assistant", "content": []interface{}{
+			map[string]interface{}{"type": "thinking", "thinking": []interface{}{
+				map[string]interface{}{"type": "text", "text": "Reasoning step"},
+			}},
+			map[string]interface{}{"type": "text", "text": "Final answer"},
+		}},
+	})
+	got, err := p.ExtractRequestText(data)
+	if err != nil {
+		t.Fatalf("ExtractRequestText() error = %v", err)
+	}
+	if want := "Reasoning step\nFinal answer\n"; got != want {
+		t.Errorf("ExtractRequestText() = %q, want %q", got, want)
+	}
+}
+
+// A client that replays a restored assistant message must not send the original
+// PII in its reasoning back to Mistral.
+func TestMistralProvider_ThinkingRoundTrip(t *testing.T) {
+	p := NewMistralProvider("api.mistral.ai", "key", nil)
+	boolFalse := func() bool { return false }
+
+	response := makeOpenAIResponse([]map[string]interface{}{
+		{"message": map[string]interface{}{"role": "assistant", "content": []interface{}{
+			map[string]interface{}{"type": "thinking", "thinking": []interface{}{
+				map[string]interface{}{"type": "text", "text": "User is Bob"},
+				map[string]interface{}{"type": "reference", "reference_ids": []interface{}{1}},
+			}},
+			map[string]interface{}{"type": "text", "text": "Hello Bob"},
+		}}},
+	})
+	restore := func(text string, m map[string]string) string {
+		for masked, original := range m {
+			text = strings.ReplaceAll(text, masked, original)
+		}
+		return text
+	}
+	if err := p.RestoreMaskedResponse(response, map[string]string{"Bob": "Alice"}, "", restore, boolFalse, boolFalse, boolFalse); err != nil {
+		t.Fatalf("RestoreMaskedResponse() error = %v", err)
+	}
+	message := response["choices"].([]interface{})[0].(map[string]interface{})["message"].(map[string]interface{})
+	parts := message["content"].([]interface{})
+	thinking := parts[0].(map[string]interface{})["thinking"].([]interface{})
+	if got := thinking[0].(map[string]interface{})["text"]; got != "User is Alice" {
+		t.Fatalf("restored thinking[0].text = %q, want %q", got, "User is Alice")
+	}
+
+	mask := func(text string, _ string) (string, map[string]string, []pii.Entity) {
+		return strings.ReplaceAll(text, "Alice", "Bob"), map[string]string{"Bob": "Alice"}, []pii.Entity{{Text: "Alice", Label: "FIRSTNAME"}}
+	}
+	request := makeOpenAIRequest([]map[string]interface{}{message})
+	mapping, entities, err := p.CreateMaskedRequest(request, mask)
+	if err != nil {
+		t.Fatalf("CreateMaskedRequest() error = %v", err)
+	}
+	if got := thinking[0].(map[string]interface{})["text"]; got != "User is Bob" {
+		t.Errorf("masked thinking[0].text = %q, want %q", got, "User is Bob")
+	}
+	if got := thinking[1].(map[string]interface{})["type"]; got != "reference" {
+		t.Errorf("thinking[1].type = %q, want %q", got, "reference")
+	}
+	if got := parts[1].(map[string]interface{})["text"]; got != "Hello Bob" {
+		t.Errorf("masked parts[1].text = %q, want %q", got, "Hello Bob")
+	}
+	if len(*entities) != 2 {
+		t.Errorf("entities = %d, want 2", len(*entities))
+	}
+	if got := mapping["Bob"]; got != "Alice" {
+		t.Errorf("mapping[Bob] = %q, want %q", got, "Alice")
+	}
+}
+
 func TestMistralProvider_ExtractResponseText(t *testing.T) {
 	p := NewMistralProvider("api.mistral.ai", "key", nil)
 

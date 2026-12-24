@@ -51,7 +51,7 @@ func (p *MistralProvider) ExtractRequestText(data map[string]interface{}) (strin
 		if !ok {
 			continue
 		}
-		writeChatContentText(&result, msgMap["content"])
+		writeMistralContentText(&result, msgMap["content"])
 	}
 	return result.String(), nil
 }
@@ -121,9 +121,30 @@ func (p *MistralProvider) CreateMaskedRequest(maskedRequest map[string]interface
 			continue
 		}
 		maskChatMessageContent(msgMap, maskPIIInText, maskedToOriginal, &entities)
+		maskMistralThinking(msgMap["content"], maskPIIInText, maskedToOriginal, &entities)
 	}
 
 	return maskedToOriginal, &entities, nil
+}
+
+// maskMistralThinking masks the nested text of "thinking" content parts, in
+// place. RestoreMaskedResponse puts the original PII back there, so a client
+// that replays the assistant message would otherwise send it unmasked.
+func maskMistralThinking(content interface{}, maskPIIInText maskPIIInTextType, maskedToOriginal map[string]string, entities *[]pii.Entity) {
+	parts, ok := content.([]interface{})
+	if !ok {
+		return
+	}
+	for _, part := range parts {
+		partMap, ok := part.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		// "thinking" is itself an array of content parts.
+		if thinking, ok := partMap["thinking"].([]interface{}); ok {
+			maskChatMessageContent(map[string]interface{}{"content": thinking}, maskPIIInText, maskedToOriginal, entities)
+		}
+	}
 }
 
 //nolint:dupl
