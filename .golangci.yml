@@ -46,7 +46,7 @@ linters:
       - std-error-handling
     paths:
       # npm installs into the repo root; some packages (e.g. flatted) ship Go sources.
-      - node_modules
+      - '(^|/)node_modules(/|$)'
     rules:
       - path: _test\.go
         linters:
