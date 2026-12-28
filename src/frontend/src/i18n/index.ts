@@ -141,6 +141,9 @@ i18next
       caches: ["localStorage"],
     },
     returnNull: false,
+    // Empty translations intentionally hide labels (e.g. the French donut).
+    // Keep that behavior when i18next 27 otherwise falls back to English.
+    returnEmptyString: true,
     // Resources are bundled and initialized synchronously, so no async load
     // gate is needed. Disabling Suspense also keeps the class-based
     // ErrorBoundary (which renders via withTranslation) safe.
