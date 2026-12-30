@@ -393,7 +393,7 @@ See [docs/04-release-management.md](docs/04-release-management.md) for release p
 
 **Do not open public issues for security vulnerabilities.**
 
-Email: opensource@dataiku.com (or contact maintainers privately)
+Email: opensource@dataiku.com (or contact maintainers privately). See [SECURITY.md](SECURITY.md) for what to include.
 
 **Security Features:**
 - All processing happens locally
