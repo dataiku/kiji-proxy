@@ -385,8 +385,8 @@ func TestMergeChunkEntities_PartialOverlapSameLabel(t *testing.T) {
 	if merged[0].Text != "Hello world test" {
 		t.Errorf("Expected text 'Hello world test', got '%s'", merged[0].Text)
 	}
-	// Confidence should be averaged
-	expectedConfidence := (0.90 + 0.85) / 2
+	// Confidence retains the strongest contributing prediction.
+	expectedConfidence := 0.90
 	if merged[0].Confidence != expectedConfidence {
 		t.Errorf("Expected confidence %f, got %f", expectedConfidence, merged[0].Confidence)
 	}

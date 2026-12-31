@@ -1,0 +1,165 @@
+[
+  {
+    "text": "Please email <new.user+tag@example.org>, or HELP@example.co.uk.",
+    "want": [
+      [
+        "EMAIL",
+        "new.user+tag@example.org"
+      ],
+      [
+        "EMAIL",
+        "HELP@example.co.uk"
+      ]
+    ]
+  },
+  {
+    "text": "🔑 連絡先：ＡＢＣ＋２＠ｅｘａｍｐｌｅ．ｏｒｇ。返事は山田さんまで",
+    "want": [
+      [
+        "EMAIL",
+        "ＡＢＣ＋２＠ｅｘａｍｐｌｅ．ｏｒｇ"
+      ]
+    ]
+  },
+  {
+    "text": "受付 山田32@example.orgへ。성함: 김지훈@example.net로 연락",
+    "want": [
+      [
+        "EMAIL",
+        "山田32@example.org"
+      ],
+      [
+        "EMAIL",
+        "김지훈@example.net"
+      ]
+    ]
+  },
+  {
+    "text": "L'adresse <zoé@équipe.example.org> steht neben müller@büro.example.org",
+    "want": [
+      [
+        "EMAIL",
+        "zoé@équipe.example.org"
+      ],
+      [
+        "EMAIL",
+        "müller@büro.example.org"
+      ]
+    ]
+  },
+  {
+    "text": "Kirim surel ke info@example,.org",
+    "want": [
+      [
+        "EMAIL",
+        "info@example,.org"
+      ]
+    ]
+  },
+  {
+    "text": "x@y; root@localhost; a..b@example.org; bad@-ex.org; bad@ex-.org; @mention; .a@example.org; a@b.c",
+    "want": []
+  },
+  {
+    "text": "Visa 4111 1111 1111 1111; AMEX 378282246310005; MC 5555-5555-5555-4444",
+    "want": [
+      [
+        "CREDITCARDNUMBER",
+        "4111 1111 1111 1111"
+      ],
+      [
+        "CREDITCARDNUMBER",
+        "378282246310005"
+      ],
+      [
+        "CREDITCARDNUMBER",
+        "5555-5555-5555-4444"
+      ]
+    ]
+  },
+  {
+    "text": "カード４１１１　１１１１　１１１１　１１１１です",
+    "want": [
+      [
+        "CREDITCARDNUMBER",
+        "４１１１　１１１１　１１１１　１１１１"
+      ]
+    ]
+  },
+  {
+    "text": "IDs 4111111111111112, 0000000000000000, 41111111111111110000, ABC4111111111111111X. Días 2026-03-30.",
+    "want": []
+  },
+  {
+    "text": "DE89 3704 0044 0532 0130 00; fr14 2004 1010 0505 0001 3m02 606; ES9121000418450200051332.",
+    "want": [
+      [
+        "IBAN",
+        "DE89 3704 0044 0532 0130 00"
+      ],
+      [
+        "IBAN",
+        "fr14 2004 1010 0505 0001 3m02 606"
+      ],
+      [
+        "IBAN",
+        "ES9121000418450200051332"
+      ]
+    ]
+  },
+  {
+    "text": "DE00 3704 0044 0532 0130 00; DE89 3704 0044 0532 0130 01; DE893704004405320130001; GB82WEST1234569876543",
+    "want": []
+  },
+  {
+    "text": "📨 4111111111111111@example.org and GB82 WEST 1234 5698 7654 32.",
+    "want": [
+      [
+        "EMAIL",
+        "4111111111111111@example.org"
+      ],
+      [
+        "IBAN",
+        "GB82 WEST 1234 5698 7654 32"
+      ]
+    ]
+  },
+  {
+    "text": ":25:BRANCHGB82WEST12345698765432\r\n",
+    "want": [
+      [
+        "IBAN",
+        "GB82WEST12345698765432"
+      ]
+    ]
+  },
+  {
+    "text": "🧾 :25:BRANCHGB82WEST12345698765432",
+    "want": []
+  },
+  {
+    "text": "🧾\n:25:ABC123GB82WEST12345698765432\n:25:OTHERGB82WEST12345698765432",
+    "want": [
+      [
+        "IBAN",
+        "GB82WEST12345698765432"
+      ],
+      [
+        "IBAN",
+        "GB82WEST12345698765432"
+      ]
+    ]
+  },
+  {
+    "text": ":25:BRANCHGB82WEST12345698765433",
+    "want": []
+  },
+  {
+    "text": ":86:BRANCHGB82WEST12345698765432",
+    "want": []
+  },
+  {
+    "text": ":25:BRANCHGB82WEST12345698765432X",
+    "want": []
+  }
+]
