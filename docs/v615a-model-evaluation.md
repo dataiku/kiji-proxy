@@ -1,6 +1,6 @@
 # Kiji PII v6.15-A release candidate
 
-**Proposed replacement** — The next production build would embed v6.15-A FP32 as its single default CPU model in place of v5. The candidate protected every marked detail in 501 of 504 everyday messages and reduced median message latency. It still missed entire identifiers in 112 of 784 credential and financial challenge messages. Both the training data and weights are private. This document changes no runtime defaults.
+**Proposed replacement** — The next production build would embed v6.15-A FP32 as its single default CPU model in place of v5. The candidate protected every marked detail in 501 of 504 everyday messages and reduced median message latency. It still missed entire identifiers in 112 of 784 credential and financial challenge messages. This document changes no runtime defaults.
 
 ## What was evaluated
 
@@ -41,7 +41,11 @@ The v5 detector came from commit `e894963` and used fixed padding. Both runs sha
 
 ## Reproduce the training run
 
-Authorized maintainers can use the pinned private [training dataset](https://huggingface.co/datasets/575-lab/kiji-pii-v6.15-a/tree/a1a88e2efec9506b2905aadbee1631452021b3d5), [training recipe and parent checkpoint](https://huggingface.co/575-lab/kiji-xlmr-large-pii-v6.15-a/blob/9fc10f5f3856bef453e2bbde75e3255f3f401d82/reproduction/README.md) and [verification report](https://huggingface.co/575-lab/kiji-xlmr-large-pii-v6.15-a/blob/9fc10f5f3856bef453e2bbde75e3255f3f401d82/reproduction/verification.json). From an empty directory outside the repository, use the authenticated Hugging Face CLI.
+The following Hugging Face links point to the exact revisions used for this run. See the [training dataset](https://huggingface.co/datasets/575-lab/kiji-pii-v6.15-a/tree/a1a88e2efec9506b2905aadbee1631452021b3d5), [training recipe and parent checkpoint](https://huggingface.co/575-lab/kiji-xlmr-large-pii-v6.15-a/blob/9fc10f5f3856bef453e2bbde75e3255f3f401d82/reproduction/README.md) and [verification report](https://huggingface.co/575-lab/kiji-xlmr-large-pii-v6.15-a/blob/9fc10f5f3856bef453e2bbde75e3255f3f401d82/reproduction/verification.json).
+
+If access is restricted, sign in with `hf auth login` using an account that has access to both repositories. Once both repositories are publicly available without access restrictions, you can skip this step.
+
+Run these commands from an empty directory outside the Kiji repository.
 
 ```sh
 hf download 575-lab/kiji-xlmr-large-pii-v6.15-a \
@@ -59,14 +63,14 @@ On the same eight-GPU AMD environment, both epochs produced byte-identical check
 
 The detector changes and the model replacement are separate reviews. The first preserves overlapping detections and adds configurable structured rules and dynamic padding. The second replaces v5 in the default production binary and enables dynamic padding for the bundled export. Structured rules remain configurable. The application would run locally without a model download, Hub account or model selection flag.
 
-The raw export exceeds the Go linker's 2 GB data limit. The private test build uses a 1.88 GB lossless archive in Git LFS. At first launch Kiji extracts about 2.11 GiB into application data. It verifies the SHA-256 hashes of all 181 files, including external tensors, tokenizer files and CRF parameters, before loading. These checks establish byte integrity. The export has no publisher signature.
+The raw export exceeds the Go linker's 2 GB data limit. The test build uses a 1.88 GB lossless archive in Git LFS. At first launch Kiji extracts about 2.11 GiB into application data. It verifies the SHA-256 hashes of all 181 files, including external tensors, tokenizer files and CRF parameters, before loading. These checks establish byte integrity. The export has no publisher signature.
 
 ### Packaged application checks
 
-On one Apple Silicon Mac, the private ad-hoc signed build took 21–43 seconds to start with an empty cache and 1.4–1.5 seconds with a verified cache. The longer cold start occurred during another embedded test. These times are separate from the masking latencies above.
+On one Apple Silicon Mac, the ad hoc–signed test build took 21–43 seconds to start with an empty cache and 1.4–1.5 seconds with a verified cache. The longer cold start occurred during another embedded test. These times are separate from the masking latencies above.
 
 In 17 synthetic Playground requests, the text displayed as sent matched the text forwarded to the provider. One delivery message in each of the seven languages had all planted contact details masked and restored. A separate support message exposed both a one-time code and a recovery code despite the protection badge. Six Playground counts differed from Activity. These examples check the integrated path and do not estimate production accuracy.
 
 ### Before distribution
 
-Keep the model archive and packaged builds private pending redistribution approval. Publishing the LFS object would disclose the full weights. Review the credential misses, misleading protection indicators, restoration risks and long-document latency. Validate the Linux package and signed macOS release separately, and retain the previous release for rollback.
+Confirm redistribution rights before publishing the Git LFS archive or packaged builds. Both contain the full model weights. Review the credential misses, misleading protection indicators, restoration risks and long-document latency. Validate the Linux package and signed macOS release separately, and retain the previous release for rollback.
