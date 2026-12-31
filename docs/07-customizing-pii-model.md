@@ -2,6 +2,8 @@
 
 Kiji ships with a pre-trained PII detection model, but you can train your own to add new entity types, improve accuracy for your domain, or support additional languages. This chapter walks through the full customization workflow: generating training data, reviewing it in Label Studio, running the training pipeline, and loading your custom model into the app.
 
+For the experimental seven-language model, see the [v6.15-A evaluation and reproduction notes](v615a-model-evaluation.md).
+
 ## Overview
 
 The customization workflow has four stages:

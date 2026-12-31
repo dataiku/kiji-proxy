@@ -212,6 +212,7 @@ language; French, Japanese, Korean, and Indonesian are the translations.
 - [Reviewing Data in Label Studio](07-customizing-pii-model.md#reviewing-data-in-label-studio)
 - [Training with Metaflow](07-customizing-pii-model.md#training-the-model-with-metaflow)
 - [Loading a Custom Model](07-customizing-pii-model.md#loading-your-custom-model-in-the-app)
+- [Multilingual PII release candidate evaluation](v615a-model-evaluation.md)
 
 ### Masking Controls
 - [Detection Sensitivity](08-masking-controls.md#pii-detection-sensitivity)
