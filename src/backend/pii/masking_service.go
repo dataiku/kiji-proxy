@@ -113,6 +113,7 @@ func (r *MaskingRequest) MaskText(text string, logPrefix string) MaskedResult {
 			extra = append(extra, profile.regex)
 		}
 		input.EntityConfidenceThreshold = profile.Confidence
+		input.DisabledEntities = profile.disabled
 	}
 	detector, err := s.detectorProvider.GetDetectorWith(extra...)
 
@@ -172,10 +173,15 @@ func (r *MaskingRequest) MaskText(text string, logPrefix string) MaskedResult {
 		}
 	}
 
+	// Keep constituent aliases when they also occur outside the merged spans.
+	// They participate only in the duplicate sweep, never position replacement.
+	mappings := append([]detectors.Entity(nil), entities...)
+	mappings = append(mappings, duplicateAliases(text, entities, piiFound.Candidates, input.DisabledEntities)...)
+
 	// Replace PII with masked text and create mapping
 	// Entities are sorted by StartPos descending, so replacing from end to start
 	// preserves earlier byte offsets.
-	for _, entity := range entities {
+	for mappingIndex, entity := range mappings {
 		if err := r.ctx.Err(); err != nil {
 			r.err = err
 			return MaskedResult{}
@@ -217,6 +223,9 @@ func (r *MaskingRequest) MaskText(text string, logPrefix string) MaskedResult {
 
 		// Store mapping for restoration
 		maskedToOriginal[maskedEntityText] = originalText
+		if mappingIndex >= len(entities) {
+			continue
+		}
 
 		// Use position-based replacement to avoid matching the wrong occurrence
 		// (e.g., a single letter "s" from a possessive suffix)
@@ -255,6 +264,47 @@ func (r *MaskingRequest) MaskText(text string, logPrefix string) MaskedResult {
 		MaskedToOriginal: maskedToOriginal,
 		Entities:         entities,
 	}
+}
+
+// duplicateAliases retains source values that normalization absorbed but that
+// also occur untouched elsewhere. Skip occurrences overlapping a positional
+// replacement, since their original text will not survive that replacement.
+func duplicateAliases(text string, entities, candidates []detectors.Entity, disabled map[string]struct{}) []detectors.Entity {
+	seen := make(map[string]bool, len(entities))
+	for _, e := range entities {
+		seen[e.Text] = true
+	}
+	var aliases []detectors.Entity
+	for _, e := range candidates {
+		if _, off := disabled[e.Label]; off {
+			continue
+		}
+		if len(e.Text) < minSweepLen || seen[e.Text] {
+			continue
+		}
+		seen[e.Text] = true
+		for pos := 0; pos < len(text); {
+			at := strings.Index(text[pos:], e.Text)
+			if at < 0 {
+				break
+			}
+			at += pos
+			end := at + len(e.Text)
+			overlaps := false
+			for _, span := range entities {
+				if span.StartPos < end && span.EndPos > at {
+					overlaps = true
+					break
+				}
+			}
+			if !overlaps {
+				aliases = append(aliases, e)
+				break
+			}
+			pos = at + 1
+		}
+	}
+	return aliases
 }
 
 // filterDisabledEntities removes entities whose base label is in disabled

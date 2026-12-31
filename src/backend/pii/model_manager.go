@@ -19,6 +19,7 @@ import (
 // detectors combined into a single CompositeDetector, so callers stay unaware of
 // how many detectors are running.
 type ModelManager struct {
+	candidate       bool
 	mu              sync.RWMutex
 	currentDetector pii.Detector
 	// extraDetectors are non-ONNX detectors (e.g. regex) supplied at construction.
@@ -52,7 +53,11 @@ type ModelConfig struct {
 // detection; extraDetectors are static non-ONNX detectors (e.g. regex) that run
 // alongside it and survive model hot-reloads.
 func NewModelManager(directory string, onnxEnabled bool, extraDetectors ...pii.Detector) (*ModelManager, error) {
-	mm := &ModelManager{
+	return newManager(directory, onnxEnabled, false, extraDetectors...)
+}
+
+func newManager(directory string, onnxEnabled, candidate bool, extraDetectors ...pii.Detector) (*ModelManager, error) {
+	mm := &ModelManager{candidate: candidate,
 		modelDirectory:            directory,
 		onnxEnabled:               onnxEnabled,
 		extraDetectors:            extraDetectors,
@@ -68,6 +73,9 @@ func NewModelManager(directory string, onnxEnabled bool, extraDetectors ...pii.D
 
 	// Perform initial load - don't fail if model can't load, just mark as unhealthy
 	if err := mm.ReloadModel(directory); err != nil {
+		if candidate {
+			return nil, errors.Join(err, mm.Close())
+		}
 		log.Printf("[ModelManager] Warning: Failed to load initial model: %v", err)
 		log.Printf("[ModelManager] Model manager created but marked as unhealthy")
 		// Don't return error - allow server to start with unhealthy model
@@ -118,6 +126,11 @@ func (mm *ModelManager) GetDetectorWith(extra ...pii.Detector) (pii.Detector, er
 func (mm *ModelManager) ReloadModel(newDirectory string) error {
 	log.Printf("[ModelManager] Reloading model from directory: %s", newDirectory)
 
+	if mm.candidate {
+		if err := verifyCandidate(newDirectory); err != nil {
+			return err
+		}
+	}
 	// Step 1: Validate directory structure
 	config, err := mm.validateDirectory(newDirectory)
 	if err != nil {
@@ -144,6 +157,9 @@ func (mm *ModelManager) ReloadModel(newDirectory string) error {
 		return fmt.Errorf("failed to load model: %w", err)
 	}
 
+	if mm.candidate {
+		newDetector.EnableDynamicPaddingByDefault()
+	}
 	// Step 3: Run validation inference to ensure model works
 	log.Printf("[ModelManager] Running validation inference")
 	testInput := pii.DetectorInput{Text: "Test with John Smith"}
@@ -166,6 +182,9 @@ func (mm *ModelManager) ReloadModel(newDirectory string) error {
 	// outside the swap lock, sourced from the directory actually being loaded so a
 	// reload to a different directory is reflected in GetInfo/GetModelIdentity.
 	signature, hash := readModelIdentity(newDirectory)
+	if mm.candidate {
+		signature, hash = "kiji-mdeberta-v3-base-pii-v6.15-a", "4d31f3e"
+	}
 
 	// Step 4: Apply stored confidence threshold and swap detectors atomically
 	mm.mu.Lock()

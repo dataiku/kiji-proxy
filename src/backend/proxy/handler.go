@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -923,7 +924,14 @@ func NewHandler(cfg *config.Config) (*Handler, error) {
 	onnxEnabled := enabled[config.DetectorTypeONNX]
 
 	log.Printf("[Handler] Initializing ModelManager with directory: %s (variant=%q, onnx=%t, regex=%t)", modelDir, cfg.ModelVariant, onnxEnabled, enabled[config.DetectorTypeRegex])
-	modelManager, err = piiServices.NewModelManager(modelDir, onnxEnabled)
+	if os.Getenv("KIJI_TEST_MDEBERTA") == "1" {
+		if !onnxEnabled {
+			return nil, fmt.Errorf("mDeBERTa test requires ONNX detection")
+		}
+		modelManager, err = piiServices.NewCandidateManager(modelDir)
+	} else {
+		modelManager, err = piiServices.NewModelManager(modelDir, onnxEnabled)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize model manager: %w", err)
 	}
