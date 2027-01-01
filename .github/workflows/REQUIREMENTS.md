@@ -110,7 +110,7 @@ All other credentials live in environments — see §2. No PATs are required any
 
 ## 4. Git LFS
 
-`release.yml` (build-dmg, build-linux) and any workflow that embeds `model/quantized/` **require Git LFS** to be enabled on the repository. No Hugging Face access or credentials are needed.
+`release.yml` (build-dmg, build-linux) and any workflow that embeds `model/quantized/` **require Git LFS** to be enabled on the repository.
 
 - **Settings → General → Features → Git LFS** must be on.
 - Checkouts use `actions/checkout@v6` with `lfs: true` and explicitly run `git lfs pull` before building.

@@ -302,7 +302,7 @@ You can use the quantized ONNX model directly with the Kiji app by downloading i
 
 ### Reproducing the shipped model
 
-Kiji ships mDeBERTa v6.15-A (training step 3,476) in `model/quantized/` through Git LFS. The HuggingFace repositories below are only for reproducing the training and reviewing the dataset. Building and running Kiji doesn't use them.
+Kiji ships mDeBERTa v6.15-A (training step 3,476) in `model/quantized/` through Git LFS. The HuggingFace repositories below are only for reproducing the training and reviewing the dataset.
 
 | Resource | HuggingFace Repo | Revision |
 |----------|-----------------|----------|
