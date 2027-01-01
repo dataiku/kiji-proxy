@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +41,10 @@ func main() {
 		os.Exit(0)
 	}
 
+	if err := checkSudo(runtime.GOOS, os.Geteuid(), os.Getenv("SUDO_USER")); err != nil {
+		log.Fatalf("Fatal error: %v", err)
+	}
+
 	// Load .env file if it exists
 	// Try loading from current directory and workspace root
 	if err := godotenv.Load(); err == nil {
@@ -66,6 +71,18 @@ func main() {
 		telemetry.Flush(2 * time.Second)
 		os.Exit(1)
 	}
+}
+
+// checkSudo refuses to run through sudo on macOS. sudo keeps the user's HOME
+// there, so root would own the files Kiji creates in their data folder, and the
+// desktop app could no longer use them.
+func checkSudo(goos string, euid int, sudoUser string) error {
+	if goos != "darwin" || euid != 0 || sudoUser == "" {
+		return nil
+	}
+	return errors.New(`don't start Kiji with sudo. It doesn't need it on macOS, and root would own the files in your data folder.
+Start it again without sudo. If that fails because of an earlier run with sudo, give the files back to your account first:
+    sudo chown -R "$USER" "$HOME/Library/Application Support/Kiji Privacy Proxy"`)
 }
 
 func run(configPath *string) error {
