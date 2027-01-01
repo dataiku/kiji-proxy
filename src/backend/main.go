@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -40,6 +41,10 @@ func main() {
 		os.Exit(0)
 	}
 
+	if err := checkSudo(runtime.GOOS, os.Geteuid(), os.Getenv("SUDO_USER")); err != nil {
+		log.Fatalf("Fatal error: %v", err)
+	}
+
 	// Load .env file if it exists
 	// Try loading from current directory and workspace root
 	if err := godotenv.Load(); err == nil {
@@ -66,6 +71,18 @@ func main() {
 		telemetry.Flush(2 * time.Second)
 		os.Exit(1)
 	}
+}
+
+// checkSudo refuses to run through sudo on macOS. sudo keeps the user's HOME
+// there, so root would own the files Kiji creates in their data folder, and the
+// desktop app could no longer use them.
+func checkSudo(goos string, euid int, sudoUser string) error {
+	if goos != "darwin" || euid != 0 || sudoUser == "" {
+		return nil
+	}
+	return errors.New(`don't start Kiji with sudo. It doesn't need it on macOS, and root would own the files in your data folder.
+Start it again without sudo. If that fails because of an earlier run with sudo, give the files back to your account first:
+    sudo chown -R "$USER" "$HOME/Library/Application Support/Kiji Privacy Proxy"`)
 }
 
 func run(configPath *string) error {
@@ -123,16 +140,15 @@ func run(configPath *string) error {
 		log.Println("Using file system UI and model files (development mode)")
 	} else {
 		// Production mode - use embedded files
-		// Extract the model for ONNX Runtime into the app data directory. The
-		// working directory can be read-only: systemd starts the service in /,
-		// and a macOS app can be installed by an administrator.
-		modelDir := embeddedModelDir
-		if modelDir != "" {
-			modelDir = filepath.Join(paths.AppDataDir(), modelDir)
+		var packagedDir, dataDir string
+		if embeddedModelDir != "" {
+			dataDir = filepath.Join(paths.AppDataDir(), embeddedModelDir)
+			if exe, err := os.Executable(); err == nil {
+				packagedDir = filepath.Join(filepath.Dir(exe), embeddedModelDir)
+			}
 		}
-		log.Printf("Extracting embedded model files into %s ...", modelDir)
-		err := extractEmbeddedModelFiles(modelFiles, modelDir)
-		if err != nil && modelDir != "" && cfg.ONNXModelDirectory == "" {
+		modelDir, err := prepareEmbeddedModel(modelFiles, packagedDir, dataDir)
+		if err != nil && embeddedModelDir != "" && cfg.ONNXModelDirectory == "" {
 			// This binary ships its model. Starting without it would leave only
 			// the pattern-based detectors running.
 			return fmt.Errorf("extract embedded model: %w", err)
@@ -148,7 +164,7 @@ func run(configPath *string) error {
 			} else {
 				log.Printf("❌ Extracted model file NOT found at: %s (error: %v)", extractedModelPath, err)
 			}
-			// Pin runtime config to the directory we just extracted into so the
+			// Pin runtime config to the directory we just prepared so the
 			// ModelManager loads the embedded variant rather than whatever the
 			// (possibly empty) ONNXModelDirectory defaults to.
 			cfg.ONNXModelDirectory = modelDir

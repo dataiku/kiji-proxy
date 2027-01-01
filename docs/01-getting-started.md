@@ -145,22 +145,33 @@ See [Advanced Topics: Transparent Proxy](05-advanced-topics.md#transparent-proxy
 
 **Automatic Proxy Configuration (PAC) - macOS:**
 
-For automatic transparent proxying without setting environment variables, run the proxy with sudo:
+While Kiji runs, it configures your system to route the AI providers' domains, such as `api.openai.com`, through the proxy. Browsers and GUI apps will work without manual configuration. The desktop app does this at every start. You can also run the proxy on its own:
 
 ```bash
-# Start proxy with automatic system configuration
 cd "/Applications/Kiji Privacy Proxy.app/Contents/Resources"
-sudo ./kiji-proxy
+./kiji-proxy
 
 # Or if running from source
-sudo ./build/kiji-proxy
+./build/kiji-proxy
 ```
-
-This automatically configures your system to route `api.openai.com` and `openai.com` through the proxy. Browsers and GUI apps will work without manual configuration.
 
 **Note:** CLI tools like `curl` still need `HTTP_PROXY` environment variables (see test examples below).
 
-See [transparent-proxy-setup.md](transparent-proxy-setup.md) for complete details.
+**Don't use `sudo`.** An administrator account is enough. With `sudo`, root would own the files in your data folder and the app could no longer use them, so Kiji refuses to start that way. If you used `sudo` with an earlier version and Kiji no longer starts without it, give the files back to your account:
+
+```bash
+sudo chown -R "$USER" "$HOME/Library/Application Support/Kiji Privacy Proxy"
+```
+
+Kiji can't configure the system if your account isn't an administrator, or if macOS requires an administrator password for system-wide settings. An administrator can do it instead, while Kiji runs:
+
+```bash
+# Replace "Wi-Fi" if you use another connection
+sudo networksetup -setautoproxyurl "Wi-Fi" http://127.0.0.1:9090/proxy.pac
+
+# After you stop Kiji
+sudo networksetup -setautoproxystate "Wi-Fi" off
+```
 
 ### Linux (Standalone Backend)
 
