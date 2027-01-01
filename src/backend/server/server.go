@@ -1034,17 +1034,20 @@ func (s *Server) handleModelInfo(w http.ResponseWriter, r *http.Request) {
 
 // StartWithErrorHandling starts the server with proper error handling.
 //
-// Start blocks in ListenAndServe, so a process-level SIGTERM/SIGINT would
-// otherwise kill the proxy without ever running Close(). That matters on macOS:
+// Start blocks in ListenAndServe, so a signal to stop would otherwise kill the
+// proxy without ever running Close(). That matters on macOS:
 // Start() enables the system auto-proxy (PAC at localhost:9090) and only
 // Close() tears it back down, so an abrupt exit leaves the machine pointed at a
 // dead PAC server. Install a signal handler that runs the same cleanup as Close
 // before exiting.
 func (s *Server) StartWithErrorHandling() {
 	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGTERM, syscall.SIGINT)
+	notifyStop(sigCh)
 	go func() {
 		sig := <-sigCh
+		// The program reading our output may already be gone. Don't let the log
+		// lines below kill the process before the cleanup is done.
+		signal.Ignore(syscall.SIGPIPE)
 		log.Printf("Received signal %v, shutting down and restoring system proxy...", sig)
 		if err := s.Close(); err != nil {
 			log.Printf("Warning: Error during shutdown cleanup: %v", err)
@@ -1060,6 +1063,15 @@ func (s *Server) StartWithErrorHandling() {
 			_ = s.Close()
 		}
 		log.Fatalf("Failed to start server: %v", err)
+	}
+}
+
+// notifyStop relays the signals that should stop Kiji to c. A closing terminal
+// window sends SIGHUP. Kiji keeps ignoring it when started with nohup.
+func notifyStop(c chan<- os.Signal) {
+	signal.Notify(c, syscall.SIGTERM, syscall.SIGINT)
+	if !signal.Ignored(syscall.SIGHUP) {
+		signal.Notify(c, syscall.SIGHUP)
 	}
 }
 
