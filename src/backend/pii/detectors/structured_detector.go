@@ -2,9 +2,7 @@ package pii
 
 import (
 	"context"
-	"math/big"
 	"regexp"
-	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf8"
@@ -22,11 +20,14 @@ type StructuredDetector struct {
 const (
 	minCardLen = 13
 	maxCardLen = 19
+	maxIBANLen = 34
 )
 
-// emailAddressPattern is the usual practical email pattern, extended to accented Latin
-// letters. Quoted local parts and other rare RFC 5322 forms are left to the model.
-var emailAddressPattern = regexp.MustCompile(`[\p{Latin}0-9_][\p{Latin}0-9._%+'-]*@(?:[\p{Latin}0-9-]+\.)+\p{Latin}{2,}`)
+// emailAddressPattern is the usual practical email pattern, extended to accented
+// Latin letters. It is lenient about syntax and takes in the rest of the token,
+// as in user@example.com2, because rejecting or shortening a malformed address
+// would leave part of it visible.
+var emailAddressPattern = regexp.MustCompile(`[\p{Latin}0-9_][\p{Latin}0-9._%+'@-]*@(?:[\p{Latin}0-9-]+\.)+\p{Latin}{2,}(?:[_-]*[\p{Latin}0-9])*`)
 
 // ibanLengths holds selected country lengths from the SWIFT IBAN registry.
 var ibanLengths = map[string]int{"AT": 20, "BE": 16, "CH": 21, "DE": 22, "ES": 24, "FR": 27, "GB": 22, "IE": 22, "IT": 27, "NL": 18, "PT": 25}
@@ -58,11 +59,21 @@ func (d *StructuredDetector) Detect(ctx context.Context, input DetectorInput) (D
 	}
 
 	var entities []Entity
-	for _, span := range emailAddressPattern.FindAllStringIndex(text, -1) {
+	var emails [][]int
+	if _, off := input.DisabledEntities["EMAIL"]; !off {
+		emails = emailAddressPattern.FindAllStringIndex(text, -1)
+	}
+	for _, span := range emails {
 		entities = append(entities, Entity{Text: text[span[0]:span[1]], Label: "EMAIL", StartPos: span[0], EndPos: span[1], Confidence: 1})
 	}
 	prevWord := false
 	for i := 0; i < len(text); {
+		// Digits inside an email address are not a card of their own.
+		if len(emails) > 0 && i >= emails[0][0] {
+			i, prevWord = max(i, emails[0][1]), true
+			emails = emails[1:]
+			continue
+		}
 		r, size := utf8.DecodeRuneInString(text[i:])
 		word := isWordRune(r)
 		if word && !prevWord {
@@ -89,30 +100,37 @@ func (d *StructuredDetector) Detect(ctx context.Context, input DetectorInput) (D
 
 // isWordRune reports whether r continues an identifier. Japanese, Chinese and
 // Korean text is written without spaces, so those letters count as boundaries.
-// An at sign does not, so digits in an email address are not read as a card.
 func isWordRune(r rune) bool {
-	return r == '_' || r == '@' || unicode.IsDigit(r) || unicode.Is(unicode.Latin, r)
+	return r == '_' || unicode.IsDigit(r) || unicode.Is(unicode.Latin, r)
 }
 
-// nextChar returns the uppercased ASCII letter or digit at i and the offset after
-// it. It skips one leading separator and accepts fullwidth forms. It returns 0
-// for anything else.
-func nextChar(s string, i int) (byte, int) {
+// skipSeparator returns the offset after one space or hyphen at i, if there is one.
+func skipSeparator(s string, i int) int {
 	r, size := utf8.DecodeRuneInString(s[i:])
 	switch r {
 	case ' ', '-', '\u00a0', '\u202f', '\u3000', '－':
-		i += size
-		r, size = utf8.DecodeRuneInString(s[i:])
+		return i + size
 	}
+	return i
+}
+
+// alnumAt returns the uppercased ASCII letter or digit at i and the offset after
+// it, accepting fullwidth forms. It returns 0 for anything else.
+func alnumAt(s string, i int) (byte, int) {
+	r, size := utf8.DecodeRuneInString(s[i:])
 	if r >= '！' && r <= '～' {
 		r -= '！' - '!'
 	}
-	r = unicode.ToUpper(r)
-	if r >= '0' && r <= '9' || r >= 'A' && r <= 'Z' {
+	if r >= 'a' && r <= 'z' {
+		r -= 'a' - 'A'
+	}
+	if isDigit(r) || r >= 'A' && r <= 'Z' {
 		return byte(r), i + size
 	}
 	return 0, i
 }
+
+func isDigit[T byte | rune](c T) bool { return c >= '0' && c <= '9' }
 
 // atBoundary reports whether an identifier ending at i is not cut short.
 func atBoundary(s string, i int) bool {
@@ -132,8 +150,8 @@ func cardEnd(s string, i int) int {
 	digits := make([]byte, 0, maxCardLen)
 	best := 0
 	for len(digits) < maxCardLen {
-		c, next := nextChar(s, i)
-		if c < '0' || c > '9' {
+		c, next := alnumAt(s, skipSeparator(s, i))
+		if !isDigit(c) {
 			break
 		}
 		digits = append(digits, c)
@@ -171,23 +189,30 @@ func validCard(digits string) bool {
 	return total%10 == 0
 }
 
-// ibanEnd returns the end of a valid IBAN starting at i, or 0.
+// ibanEnd returns the end of a valid IBAN starting at i, or 0. Separators are only
+// accepted between groups of four, the printed form. Accepting them anywhere would
+// let prose such as "be 18 minutes early" pass as a Belgian IBAN.
 func ibanEnd(s string, i int) int {
-	var iban []byte
-	for size := 4; len(iban) < size; {
-		c, next := nextChar(s, i)
-		if c == 0 {
+	var iban [maxIBANLen]byte
+	size := 4
+	for n := 0; n < size; n++ {
+		if n > 0 && n%4 == 0 {
+			i = skipSeparator(s, i)
+		}
+		c, next := alnumAt(s, i)
+		// Two country letters, then two check digits.
+		if c == 0 || n < 4 && isDigit(c) != (n >= 2) {
 			return 0
 		}
-		iban = append(iban, c)
+		iban[n] = c
 		i = next
-		if len(iban) == 2 {
-			if size = ibanLengths[string(iban)]; size == 0 {
+		if n == 1 {
+			if size = ibanLengths[string(iban[:2])]; size == 0 {
 				return 0
 			}
 		}
 	}
-	if !atBoundary(s, i) || !validIBAN(string(iban)) {
+	if !atBoundary(s, i) || !validIBAN(iban[:size]) {
 		return 0
 	}
 	return i
@@ -195,19 +220,18 @@ func ibanEnd(s string, i int) int {
 
 // validIBAN applies the ISO 13616 mod-97 check: move the first four characters to
 // the end, replace letters by 10-35, and expect a remainder of 1.
-func validIBAN(iban string) bool {
-	check := iban[2:4]
-	if check < "02" || check > "98" {
+func validIBAN(iban []byte) bool {
+	if check := string(iban[2:4]); check < "02" || check > "98" {
 		return false
 	}
-	var digits strings.Builder
-	for _, c := range []byte(iban[4:] + iban[:4]) {
-		if c >= 'A' {
-			digits.WriteByte('0' + (c-'A'+10)/10)
-			c = '0' + (c-'A'+10)%10
+	remainder := 0
+	for i := range iban {
+		c := iban[(i+4)%len(iban)]
+		if isDigit(c) {
+			remainder = (remainder*10 + int(c-'0')) % 97
+		} else {
+			remainder = (remainder*100 + int(c-'A') + 10) % 97
 		}
-		digits.WriteByte(c)
 	}
-	n, ok := new(big.Int).SetString(digits.String(), 10)
-	return ok && n.Mod(n, big.NewInt(97)).Int64() == 1
+	return remainder == 1
 }
