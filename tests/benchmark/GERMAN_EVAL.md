@@ -53,9 +53,12 @@ which the mapping calls NATIONALID.
 
 Besides exact and relaxed same-label F1, every report has:
 
-- `masked_any_label`: one-to-one span overlap where any label counts. It
-  answers "was this PII masked at all?". `masked_share_per_gold_label` is the
-  share of each gold label's entities that got masked.
+- `masked_any_label`: a gold span counts as masked when every character is
+  covered by the union of predicted masks, regardless of their labels. Coverage
+  uses the original offsets before dataset projection. A prediction counts as
+  a false positive if it overlaps no fully covered gold span.
+  `masked_share_per_gold_label` is the share of each gold label's entities
+  that were fully masked.
 - `predictions_on_unscored_spans`: predictions on entities the source labels
   as personal identifiers Kiji has no label for (ai4privacy IP addresses and
   coordinates; nym account, customer, employee and medical-record numbers,
@@ -74,7 +77,8 @@ Three ONNX models, one seed each:
   mix v3 and v4 (Kiji data, German nym and openpii rows, template negatives,
   no ai4privacy-300k), seed 42.
 
-Relaxed same-label F1 / any-label F1 (`masked_any_label`):
+Relaxed same-label F1 / any-label F1 (`masked_any_label`). These historical
+any-label results used one-to-one overlap on projected, in-schema predictions.
 
 | Set | Texts | shipped | v3 s42 | v4 s42 |
 |---|---:|---|---|---|

@@ -555,15 +555,35 @@ class RelaxedOverlapMetrics(SpanMetrics):
                 self.fp[span[2]] += 1
 
 
-class AnyLabelOverlapMetrics(RelaxedOverlapMetrics):
-    """One-to-one span overlap with any label: was the PII masked at all?
+class AnyLabelOverlapMetrics(SpanMetrics):
+    """Count gold spans with 100% character coverage, regardless of mask labels.
 
-    A match counts toward the gold label (so per-label recall is the share of
-    that label's entities that got masked); an unmatched prediction counts
-    toward its own label.
+    Each gold span counts once. A prediction is a false positive if it does
+    not overlap any fully covered gold span.
     """
 
-    match_labels = False
+    def update(self, gold: list[Span], predicted: list[Span]) -> None:
+        pred_spans = sorted(set(predicted))
+        matched_predictions: set[Span] = set()
+        for start, end, label in set(gold):
+            covered_until = start
+            overlapping: list[Span] = []
+            for pred_start, pred_end, pred_label in pred_spans:
+                if pred_end <= start or pred_end <= pred_start:
+                    continue
+                if pred_start >= end or pred_start > covered_until:
+                    break
+                covered_until = max(covered_until, pred_end)
+                overlapping.append((pred_start, pred_end, pred_label))
+
+            if start < end <= covered_until:
+                self.tp[label] += 1
+                matched_predictions.update(overlapping)
+            else:
+                self.fn[label] += 1
+
+        for _, _, label in set(pred_spans) - matched_predictions:
+            self.fp[label] += 1
 
     def summary(self) -> dict:
         tp = sum(self.tp.values())
@@ -801,7 +821,7 @@ def main() -> int:
     any_label_metrics = AnyLabelOverlapMetrics()
     predictions_on_unscored = 0
     latencies: list[float] = []
-    # Predictions with labels the source does not annotate (not scored).
+    # Predictions with labels the source does not annotate (excluded from label scores).
     out_of_schema: dict[str, int] = defaultdict(int)
     pii_free_samples = 0
     pii_free_with_predictions = 0
@@ -813,6 +833,8 @@ def main() -> int:
         latencies.append(elapsed_ms)
         predicted, on_unscored = drop_unscored(predicted, sample.get("unscored", []))
         predictions_on_unscored += on_unscored
+        # Score the actual mask offsets before projection can merge or drop spans.
+        any_label_metrics.update(sample["entities"], predicted)
         if source is not None:
             predicted, ignored = source.project(sample["text"], predicted)
             for _, _, label in ignored:
@@ -822,7 +844,6 @@ def main() -> int:
                 pii_free_with_predictions += bool(predicted or ignored)
         exact_metrics.update(sample["entities"], predicted)
         relaxed_metrics.update(sample["entities"], predicted)
-        any_label_metrics.update(sample["entities"], predicted)
         if args.verbose:
             print_sample_detections(
                 i,
