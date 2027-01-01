@@ -269,6 +269,12 @@ export default function PIISection({ onProfilesChanged }: PIISectionProps) {
 
   const disabledSet = new Set(profile?.disabled_entities ?? []);
 
+  // Unchecking a type also turns off a custom pattern of the same name, which
+  // would otherwise look active while its matches are sent unmasked.
+  const ignoredRegexNames = [
+    ...new Set(customRegexes.map((r) => r.name.trim())),
+  ].filter((name) => disabledSet.has(name));
+
   const handleToggleEntity = (label: string) => {
     const next = new Set(profileRef.current?.disabled_entities ?? []);
     if (next.has(label)) {
@@ -598,7 +604,7 @@ export default function PIISection({ onProfilesChanged }: PIISectionProps) {
                             )
                           }
                           onBlur={() => persistRegexes(customRegexes)}
-                          placeholder="EMAIL"
+                          placeholder="EMPLOYEE_ID"
                           className="flex-1 min-w-0 px-2 py-1 border border-stone-200 rounded font-mono text-xs focus:border-brand-500 focus:outline-none placeholder:text-stone-400"
                         />
                         <input
@@ -644,6 +650,13 @@ export default function PIISection({ onProfilesChanged }: PIISectionProps) {
               <p className="text-xs text-stone-500 mt-2">
                 {t("pii.regex.help")}
               </p>
+              {ignoredRegexNames.length > 0 && (
+                <p role="alert" className="text-xs text-amber-700 mt-1">
+                  {t("pii.regex.ignored", {
+                    names: ignoredRegexNames.join(", "),
+                  })}
+                </p>
+              )}
               {regexError && (
                 <p className="text-xs text-red-600 mt-1">{regexError}</p>
               )}

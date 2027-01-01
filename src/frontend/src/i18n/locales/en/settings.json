@@ -89,6 +89,7 @@
       "addTitle": "Add pattern",
       "removeTitle": "Remove selected pattern",
       "help": "Each pattern's name is used as the detected PII type. Patterns use RE2 (Go) syntax and are matched against request content.",
+      "ignored": "Patterns whose type is unchecked are ignored: {{names}}. Check the type under Entities to mask, or give the pattern a different name.",
       "saveFailedInvalid": "Failed to save patterns. Check that each name and pattern is a valid RE2 expression.",
       "saveFailed": "Failed to save patterns."
     },

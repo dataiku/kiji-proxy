@@ -273,6 +273,8 @@ Custom patterns run **in addition to** the ML model, so anything they match is m
 |------|---------|
 | `EMPLOYEE_ID` | `EMP-\d{4}` |
 
+**Using your own pattern instead of a built-in type:** uncheck the type under **Entities to Mask**, then add your pattern under a **different** name, such as `COMPANY_EMAIL` rather than `EMAIL`. Unchecking a type also turns off any custom pattern with the same name, and the settings screen warns you when that happens. Only values matching your pattern are then masked. In this example, every other email address is sent to the AI provider as-is.
+
 > RE2 does not support backreferences or lookarounds. See the [RE2 syntax reference](https://github.com/google/re2/wiki/Syntax) for what's available.
 
 <!-- Screenshot: Custom Regex Patterns table with an EMPLOYEE_ID row -->
