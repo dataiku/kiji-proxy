@@ -19,13 +19,13 @@ Kiji Privacy Proxy can be built for two platforms with different deployment mode
 
 ### macOS (DMG Package)
 - **Format:** Desktop application with Electron UI
-- **Package:** DMG installer
+- **Package:** DMG installer (~400MB)
 - **Components:** Electron app + Go backend + ML model + libraries
 - **User Interface:** Desktop application with web UI
 
 ### Linux (Standalone Binary)
 - **Format:** Self-contained server binary with embedded web UI
-- **Package:** Tarball (`*.tar.gz`) and Debian package
+- **Package:** Tarball (`*.tar.gz`, ~150-200MB) and Debian package
   (`*.deb`, Debian/Ubuntu) with binary and libraries
 - **Components:** Go backend + embedded web UI + ML model + libraries
 - **User Interface:** Web UI served at http://localhost:8080 (browser; no Electron).
@@ -33,7 +33,7 @@ Kiji Privacy Proxy can be built for two platforms with different deployment mode
 
 Both builds include:
 - Go backend (proxy server + PII detection)
-- Embedded mDeBERTa v6.15-A FP32 model and CRF parameters
+- Embedded ML model (`model/quantized/model.onnx`)
 - Embedded tokenizer files (complete set)
 - ONNX Runtime library
 - Static tokenizers library
@@ -45,8 +45,8 @@ Both builds include:
 - **Go:** 1.25+ with CGO enabled
 - **Node.js:** 24.x (24.11.0 or newer)
 - **Rust/Cargo:** Latest stable
-- **Python:** 3.11+ for model staging
-- **Disk space:** Allow several GiB for the snapshot, staging directory, linker and binaries.
+- **Git LFS:** For model files
+- **Disk Space:** 2GB free
 
 ### Platform-Specific
 
@@ -66,20 +66,15 @@ Both builds include:
 go version          # >= 1.25
 node --version      # 24.x, >= 24.11.0
 rustc --version     # >= 1.56
+git lfs version     # >= 2.0
 
 # Check CGO
 go env CGO_ENABLED  # Should be 1
 
-# Install the build-time Hub client
-python3 -m venv .venv
-.venv/bin/python -m pip install huggingface_hub==0.36.2
+# Pull model files
+git lfs pull
+ls -lh model/quantized/model.onnx  # Should be a real model file, not a small LFS pointer
 ```
-
-### Model access and verification
-
-Production builds embed the [mDeBERTa v6.15-A export](https://huggingface.co/575-lab/kiji-mdeberta-v3-base-pii-v6.15-a/tree/4d31f3e7ad38c517245cf64f78f9cf6f950de99c) at step 3,476. If access is restricted, sign in locally with `.venv/bin/hf auth login`. To build offline, set `KIJI_MODEL_SNAPSHOT` to the root of an authorized snapshot containing `artifact-manifest.json` and `onnx/`. Staging checks a pinned SHA-256 inventory and all 210 files. These checks establish byte integrity. Distribution of the binary also distributes the weights.
-
-The app runs locally without a Hub account. Startup extracts the model to `model/mdeberta-v615a`. With ONNX enabled, packaged builds use structured detection, CRF decoding, dynamic padding and a default threshold of 0.25. An explicit `ONNX_DYNAMIC_PADDING=false` still applies. A failed model check prevents startup. Reload requires the same verified export. Development builds with a config file retain filesystem model selection.
 
 ## Build Architecture
 
@@ -195,7 +190,10 @@ rm -rf src/backend/frontend
 mkdir -p src/backend/frontend
 cp -r src/frontend/dist src/backend/frontend/
 
-make stage-mdeberta
+# Copy model files
+rm -rf src/backend/model
+mkdir -p src/backend/model
+cp -r model/quantized src/backend/model/
 ```
 
 **6. Build Go Binary:**
@@ -331,7 +329,10 @@ rm -rf src/backend/frontend/dist
 mkdir -p src/backend/frontend/dist
 cp -r src/frontend/dist/* src/backend/frontend/dist/
 
-make stage-mdeberta
+# Copy model files (ONNX model + all tokenizer files)
+rm -rf src/backend/model/quantized
+mkdir -p src/backend/model
+cp -r model/quantized src/backend/model/
 ```
 
 **Note:** The Linux binary embeds and serves the web UI at http://localhost:8080.
@@ -483,19 +484,23 @@ curl http://localhost:8080/api/version
 Using `-ldflags="-s -w"` reduces binary size by 20-30MB:
 
 ```bash
-# Without stripping
+# Without stripping: ~90MB
 go build -o kiji-proxy ./src/backend
 
-# With stripping
+# With stripping: ~60MB
 go build -ldflags="-s -w" -o kiji-proxy ./src/backend
 ```
 
 - `-s` - Omit symbol table and debug info
 - `-w` - Omit DWARF symbol table
 
-### Model size
+### Model Quantization
 
-The FP32 export includes external tensors. Count the full staged directory when estimating disk usage. The ONNX graph alone omits most of the weights.
+The build uses a quantized model for smaller size:
+
+- **Original:** `model/trained/model.onnx` (249MB)
+- **Quantized:** `model/quantized/model.onnx` (63MB)
+- **Savings:** 186MB (75% reduction)
 
 ### DMG Compression
 
@@ -511,6 +516,7 @@ macOS DMG uses UDZO (zlib) compression:
 ### Caching
 
 Both local and CI builds cache:
+- Git LFS objects (model files)
 - Go modules
 - Rust/Cargo dependencies
 - ONNX Runtime downloads
@@ -712,9 +718,21 @@ open "/Applications/Kiji Privacy Proxy.app"
 
 ## Troubleshooting
 
-### Model staging failed
+### Git LFS Issues
 
-Check access to the pinned revision and rerun `make stage-mdeberta`. A checksum error can indicate an incomplete or different export. Restore the original snapshot before retrying.
+**Problem:** Model file is too small (LFS pointer)
+
+```bash
+# Check size
+ls -lh model/quantized/model.onnx
+# Should be a real model file, not a few hundred bytes (an unfetched LFS pointer)
+
+# Solution: Pull LFS files
+git lfs pull
+
+# Verify
+git lfs ls-files
+```
 
 ### ONNX Runtime Not Found
 
@@ -790,14 +808,14 @@ ln -sf ../../../node_modules/electron-builder node_modules/electron-builder
 ```bash
 # Verify files were copied
 ls -la src/backend/frontend/dist/
-ls -la src/backend/model/mdeberta/
+ls -la src/backend/model/quantized/
 
 # Rebuild with embed tag
 CGO_ENABLED=1 go build -tags embed ...
 
 # Check binary size
 ls -lh build/kiji-proxy
-# The binary includes over 1 GiB of model data
+# Should be 60-90MB
 ```
 
 ### Runtime Library Not Found (Linux)
@@ -819,7 +837,17 @@ sudo ldconfig
 
 ## Size Reference
 
-The staged model is approximately 1.06 GiB. Measure the signed packages separately because compression and platform libraries affect their final sizes.
+| Component | Size | Notes |
+|-----------|------|-------|
+| Go binary (macOS) | 60-90MB | Embedded UI + model |
+| Go binary (Linux) | 55-85MB | Embedded model only |
+| libonnxruntime (macOS) | 26MB | Dynamic library |
+| libonnxruntime (Linux) | 24MB | Shared library |
+| libtokenizers.a | 15MB | Static (in binary) |
+| model/quantized/model.onnx | 63MB | ML model |
+| Frontend dist | 2-5MB | React bundle |
+| **Total DMG** | **~400MB** | macOS package |
+| **Total Tarball** | **~150-200MB** | Linux package |
 
 ## Next Steps
 
