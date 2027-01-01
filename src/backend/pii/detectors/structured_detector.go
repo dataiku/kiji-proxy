@@ -67,7 +67,7 @@ func (d *StructuredDetector) Detect(ctx context.Context, input DetectorInput) (D
 		word := isWordRune(r)
 		if word && !prevWord {
 			label, end := "IBAN", ibanEnd(text, i)
-			if end == 0 {
+			if end == 0 && !isFraction(text, i) {
 				label, end = "CREDITCARDNUMBER", cardEnd(text, i)
 			}
 			if end > 0 {
@@ -118,6 +118,12 @@ func nextChar(s string, i int) (byte, int) {
 func atBoundary(s string, i int) bool {
 	r, _ := utf8.DecodeRuneInString(s[i:])
 	return !isWordRune(r)
+}
+
+// isFraction reports whether the digits at i follow a decimal point, as in
+// 0.4532015112830366. A comma is not treated as one because it separates CSV fields.
+func isFraction(s string, i int) bool {
+	return i >= 2 && s[i-1] == '.' && s[i-2] >= '0' && s[i-2] <= '9'
 }
 
 // cardEnd returns the end of the longest valid card number starting at i, or 0.
