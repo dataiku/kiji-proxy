@@ -1205,8 +1205,8 @@
               <pre><span class="cm"># 1. Download the .dmg from GitHub Releases and drag to Applications</span>
 <span class="cm">#    https://github.com/dataiku/kiji-proxy/releases</span>
 
-<span class="cm"># 2. Start with sudo for automatic browser configuration (PAC)</span>
-<span class="kw">sudo</span> <span class="st">"/Applications/Kiji Privacy Proxy.app/Contents/MacOS/kiji-proxy"</span>
+<span class="cm"># 2. Open the app. It configures your browsers automatically (PAC).</span>
+<span class="kw">open</span> <span class="st">"/Applications/Kiji Privacy Proxy.app"</span>
 
 <span class="cm"># Safari & Chrome now route AI API traffic through Kiji automatically.</span>
 <span class="cm"># 3. For CLI tools, point them at the proxy:</span>
@@ -1310,7 +1310,7 @@
             <div class="codeblock">
               <button class="copy-btn" type="button">Copy</button>
               <pre><span class="cm"># 1. Start Kiji (macOS shown; see Quickstart for Linux)</span>
-<span class="kw">sudo</span> <span class="st">"/Applications/Kiji Privacy Proxy.app/Contents/MacOS/kiji-proxy"</span>
+<span class="kw">open</span> <span class="st">"/Applications/Kiji Privacy Proxy.app"</span>
 
 <span class="cm"># 2. Route Claude Code through the transparent proxy</span>
 <span class="kw">export</span> HTTP_PROXY=http://127.0.0.1:8081

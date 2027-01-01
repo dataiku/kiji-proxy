@@ -269,10 +269,10 @@ func (s *Server) Start() error {
 		}
 	}
 	if s.pacServer != nil && s.pacServer.Listening() {
-		// Configure system proxy (requires sudo)
+		// Configure system proxy (macOS only, needs an administrator account)
 		if err := s.systemProxyManager.Enable(); err != nil {
 			log.Printf("⚠️  Warning: Failed to enable system proxy: %v", err)
-			log.Printf("⚠️  You may need to run with sudo or set HTTP_PROXY manually:")
+			log.Printf("⚠️  Set HTTP_PROXY manually instead:")
 			log.Printf("    export HTTP_PROXY=http://127.0.0.1%s", s.config.Proxy.ProxyPort)
 			log.Printf("    export HTTPS_PROXY=http://127.0.0.1%s", s.config.Proxy.ProxyPort)
 		} else {
