@@ -14,6 +14,6 @@ import "embed"
 //go:embed model/trained/*
 var modelFiles embed.FS
 
-// embeddedModelDir is the on-disk directory the embedded model files are
-// extracted into at startup, and the directory the runtime loads from.
+// embeddedModelDir is the folder of the model files, relative to the app data
+// directory they are extracted into, or to the binary if the package has them there.
 const embeddedModelDir = "model/trained"

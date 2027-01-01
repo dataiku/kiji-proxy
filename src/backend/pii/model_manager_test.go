@@ -1,9 +1,14 @@
 package pii
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+
+	"github.com/dataiku/kiji-proxy/src/backend/config"
+	detectors "github.com/dataiku/kiji-proxy/src/backend/pii/detectors"
 )
 
 // writeManifest writes model_manifest.json with the given contents into a fresh
@@ -118,4 +123,126 @@ func TestGetModelIdentity(t *testing.T) {
 	if sig != "sig-x" || hash != "hash-y" {
 		t.Errorf("GetModelIdentity() = (%q,%q), want (sig-x, hash-y)", sig, hash)
 	}
+}
+
+// labelDetector is a stubDetector reporting fixed entity types, standing in for
+// a loaded ONNX model.
+type labelDetector struct {
+	stubDetector
+	labels []string
+}
+
+func (d *labelDetector) EntityTypes() []string { return d.labels }
+
+// disableLabel saves a profile that disables label, validated against mm.
+func disableLabel(t *testing.T, mm *ModelManager, label string) error {
+	t.Helper()
+	store, err := NewProfileStore(&config.PIIProfiles{
+		DefaultProfile: "default",
+		Profiles:       []config.PIIProfile{{ID: "default", Name: "Default", Confidence: 0.25}},
+	}, true, NewMaskingService(mm, NewGeneratorService(), nil).GetAvailableEntityTypes, nil)
+	if err != nil {
+		t.Fatalf("NewProfileStore: %v", err)
+	}
+	_, err = store.Update("default", config.PIIProfile{Name: "Default", Confidence: 0.25, DisabledEntities: []string{label}})
+	return err
+}
+
+// TestEmbeddedModelManager checks that a packaged build never drops to its extra
+// detectors alone. They keep answering without the model, so nothing else would
+// show that names and addresses are no longer masked.
+func TestEmbeddedModelManager(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "no-such-model")
+
+	t.Run("unloadable model is an error", func(t *testing.T) {
+		if _, err := NewEmbeddedModelManager(missing, detectors.NewStructuredDetector()); err == nil {
+			t.Fatal("expected an error for a missing model")
+		}
+	})
+
+	t.Run("failed reload keeps the running model", func(t *testing.T) {
+		mm := &ModelManager{
+			embedded:        true,
+			onnxEnabled:     true,
+			isHealthy:       true,
+			currentDetector: &labelDetector{labels: []string{"SURNAME"}},
+			extraDetectors:  []detectors.Detector{detectors.NewStructuredDetector()},
+		}
+		if err := mm.ReloadModel(missing); err == nil {
+			t.Fatal("expected reload to fail")
+		}
+		if !mm.IsHealthy() {
+			t.Error("model marked unhealthy after a failed reload")
+		}
+		got, err := mm.EntityTypes()
+		want := []string{"CREDITCARDNUMBER", "EMAIL", "IBAN", "SURNAME"}
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("EntityTypes() = %v, %v; want %v", got, err, want)
+		}
+	})
+}
+
+// TestDisabledEntityValidation_ModelState checks that labels are validated
+// strictly only when the label list is complete: a model that is enabled but
+// down must not get its labels rejected just because another detector runs.
+func TestDisabledEntityValidation_ModelState(t *testing.T) {
+	newManager := func(t *testing.T, onnxEnabled bool) *ModelManager {
+		t.Helper()
+		mm, err := NewModelManager(filepath.Join(t.TempDir(), "no-such-model"), onnxEnabled, detectors.NewStructuredDetector())
+		if err != nil {
+			t.Fatalf("NewModelManager: %v", err)
+		}
+		return mm
+	}
+	model := &labelDetector{labels: []string{"EMAIL", "SURNAME"}}
+
+	t.Run("unhealthy model accepts a model label", func(t *testing.T) {
+		mm := newManager(t, true)
+		if err := disableLabel(t, mm, "SURNAME"); err != nil {
+			t.Errorf("disabling SURNAME: %v", err)
+		}
+		// Detection still degrades to the structured detector.
+		if d, err := mm.GetDetectorWith(); err != nil || d.GetName() != detectors.NewStructuredDetector().GetName() {
+			t.Errorf("GetDetectorWith() = %v, %v; want the structured detector", d, err)
+		}
+	})
+
+	t.Run("failed reload accepts labels of the replacement model", func(t *testing.T) {
+		mm := newManager(t, true)
+		mm.currentDetector, mm.isHealthy = model, true
+		if err := mm.ReloadModel(filepath.Join(t.TempDir(), "no-such-model")); err == nil {
+			t.Fatal("expected reload to fail")
+		}
+		if err := disableLabel(t, mm, "NEW_MODEL_LABEL"); err != nil {
+			t.Errorf("disabling NEW_MODEL_LABEL: %v", err)
+		}
+	})
+
+	t.Run("model not enabled stays strict", func(t *testing.T) {
+		mm := newManager(t, false)
+		if err := disableLabel(t, mm, "SURNAME"); !errors.Is(err, ErrInvalidProfile) {
+			t.Errorf("disabling SURNAME: error = %v, want ErrInvalidProfile", err)
+		}
+		if err := disableLabel(t, mm, "EMAIL"); err != nil {
+			t.Errorf("disabling EMAIL: %v", err)
+		}
+	})
+
+	t.Run("healthy model stays strict over all labels", func(t *testing.T) {
+		mm := newManager(t, true)
+		mm.currentDetector, mm.isHealthy = model, true
+		got, err := NewMaskingService(mm, NewGeneratorService(), nil).GetAvailableEntityTypes()
+		want := []string{"CREDITCARDNUMBER", "EMAIL", "IBAN", "SURNAME"}
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("GetAvailableEntityTypes() = %v, %v; want %v", got, err, want)
+		}
+		for _, label := range []string{"SURNAME", "IBAN"} {
+			if err := disableLabel(t, mm, label); err != nil {
+				t.Errorf("disabling %s: %v", label, err)
+			}
+		}
+		if err := disableLabel(t, mm, "NOT_A_LABEL"); !errors.Is(err, ErrInvalidProfile) {
+			t.Errorf("disabling NOT_A_LABEL: error = %v, want ErrInvalidProfile", err)
+		}
+	})
 }

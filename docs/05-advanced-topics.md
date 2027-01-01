@@ -882,30 +882,22 @@ export ONNXRUNTIME_SHARED_LIBRARY_PATH=$(pwd)/build/libonnxruntime.1.24.2.dylib
 
 ### Git LFS Issues
 
-**Model file is LFS pointer (too small):**
+**Model files are LFS pointers or incomplete:**
 
 ```bash
-# Check size
-ls -lh model/quantized/model_quantized.onnx
-# Should be ~63MB, not 134 bytes
-
-# Solution
 git lfs install
 git lfs pull
 
-# Verify
-git lfs ls-files
+# Check every file against model_manifest.json
+./src/scripts/verify_model.sh
 ```
 
 **LFS quota exceeded:**
 
 ```bash
-# Clone without LFS
+# Clone the code without the model. Copy model/quantized/ from another checkout
+# before you run or build Kiji.
 GIT_LFS_SKIP_SMUDGE=1 git clone <repo-url>
-
-# Download model from releases
-curl -L -o model/quantized/model_quantized.onnx \
-  https://github.com/<user>/<repo>/releases/download/v0.1.1/model_quantized.onnx
 ```
 
 ### Tokenizers Build Issues
@@ -1051,13 +1043,7 @@ echo "Git LFS: $(git lfs version 2>/dev/null || echo '❌ Not found')"
 # Build artifacts
 [ -f build/tokenizers/libtokenizers.a ] && echo "✅ Tokenizers" || echo "❌ Tokenizers"
 [ -f build/libonnxruntime.so.1.24.2 ] && echo "✅ ONNX Runtime" || echo "❌ ONNX Runtime"
-[ -f model/quantized/model_quantized.onnx ] && echo "✅ Model" || echo "❌ Model"
-
-# Model size
-if [ -f model/quantized/model_quantized.onnx ]; then
-    SIZE=$(stat -f%z "model/quantized/model_quantized.onnx" 2>/dev/null || stat -c%s "model/quantized/model_quantized.onnx")
-    [ "$SIZE" -gt 1000000 ] && echo "✅ Model size OK" || echo "❌ Model is LFS pointer"
-fi
+./src/scripts/verify_model.sh >/dev/null 2>&1 && echo "✅ Model" || echo "❌ Model (run: git lfs pull)"
 ```
 
 Save as `check_build_env.sh` and run: `bash check_build_env.sh`
@@ -1091,7 +1077,6 @@ ls -la build/tokenizers/libtokenizers.a && echo "Cached" || echo "Will rebuild"
 - Clear cache by restarting proxy
 
 **PII Detection:**
-- Use quantized model (63MB vs 249MB)
 - Batch requests when possible
 - Consider caching detection results
 

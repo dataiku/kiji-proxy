@@ -64,8 +64,9 @@ type ProvidersConfig struct {
 // detectors run. DetectorTypeONNX is the trained model; DetectorTypeRegex runs
 // the user-supplied CustomRegexes.
 const (
-	DetectorTypeONNX  = "onnx"
-	DetectorTypeRegex = "regex"
+	DetectorTypeONNX       = "onnx"
+	DetectorTypeRegex      = "regex"
+	DetectorTypeStructured = "structured"
 )
 
 // DefaultDetectors is the detector set used when none is configured.
@@ -144,6 +145,7 @@ type Config struct {
 	TokenizerPath             string
 	ModelVariant              string // "trained" (full precision) or "quantized" (INT8). Used to derive ONNXModelDirectory when it isn't set.
 	ONNXModelDirectory        string // Explicit override; takes precedence over ModelVariant.
+	EmbeddedModel             bool   `json:"-"` // Set by main once ONNXModelDirectory holds the model packaged in the binary.
 	UIPath                    string
 	// ListenHost restricts the TCP listeners (API, transparent proxy, PAC) to one
 	// interface, e.g. "192.168.1.10". Empty means all interfaces (the historical
@@ -168,7 +170,7 @@ type Config struct {
 	BasicAuth BasicAuthConfig `json:"basic_auth"`
 	Proxy     ProxyConfig     `json:"Proxy"`
 	// Detectors selects which PII detectors run, in order. Recognized values are
-	// "onnx" and "regex" (see DetectorType* constants). Defaults to both.
+	// "onnx", "regex" and "structured". Structured rules are opt-in.
 	Detectors []string `json:"detectors"`
 	// CustomRegexes seed the default PII profile's regex patterns on first run
 	// (when no pii_profiles.json exists yet). Each entry pairs a name (used as

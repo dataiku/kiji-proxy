@@ -355,7 +355,7 @@ Release PR merge  (or tag push, or workflow_dispatch)
 
 Cached across the three build jobs as appropriate:
 
-- **Git LFS objects** — model files (~100 MB)
+- **Git LFS objects** — model files (~1.1 GB)
 - **Go modules** — keyed by `go.sum`
 - **Rust/Cargo / tokenizers** — keyed by tokenizers version parsed from `go.mod`
 - **ONNX Runtime** — pre-built libraries (version 1.24.2)

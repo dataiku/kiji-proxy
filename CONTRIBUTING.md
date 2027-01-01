@@ -254,7 +254,7 @@ If your contribution is made on behalf of a company that holds IP rights in your
 
 **Please do not file public GitHub issues for security vulnerabilities.**
 
-Email **opensource@dataiku.com** with details. We'll acknowledge receipt and coordinate disclosure with you.
+Email **opensource@dataiku.com** with details. We'll acknowledge receipt and coordinate disclosure with you. See [SECURITY.md](SECURITY.md) for what to include.
 
 See [Security Best Practices](docs/05-advanced-topics.md#security-best-practices) for background on Kiji's security model.
 

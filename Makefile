@@ -2,7 +2,7 @@
 .PHONY: format lint lint-go lint-frontend lint-frontend-fix lint-all typecheck typecheck-frontend check check-all ruff-fix ruff-all
 .PHONY: test test-go test-frontend test-all test-e2e test-e2e-dataset
 .PHONY: clean clean-venv clean-all
-.PHONY: build-dmg build-linux verify-linux build-go build-go-embed
+.PHONY: build-dmg build-linux verify-linux build-go build-go-embed stage-model
 .PHONY: setup-onnx setup-tokenizers
 .PHONY: electron-build electron-run electron electron-dev electron-install
 .PHONY: list show shell jupyter info quickstart
@@ -105,7 +105,7 @@ lint-go: ## Lint Go code with golangci-lint
 
 lint-frontend: ## Lint frontend code with ESLint
 	@echo "$(BLUE)Linting frontend code...$(NC)"
-	@if [ ! -d "src/frontend/node_modules" ]; then \
+	@if [ ! -x "node_modules/.bin/eslint" ] && [ ! -x "src/frontend/node_modules/.bin/eslint" ]; then \
 		echo "$(YELLOW)⚠️  Frontend dependencies not installed. Run 'make electron-install' first.$(NC)"; \
 		exit 1; \
 	fi
@@ -114,7 +114,8 @@ lint-frontend: ## Lint frontend code with ESLint
 
 lint-frontend-fix: ## Lint and auto-fix frontend code with ESLint, then run type check
 	@echo "$(BLUE)Auto-fixing frontend code...$(NC)"
-	@if [ ! -d "src/frontend/node_modules" ]; then \
+	@if { [ ! -x "node_modules/.bin/eslint" ] && [ ! -x "src/frontend/node_modules/.bin/eslint" ]; } || \
+		{ [ ! -x "node_modules/.bin/tsc" ] && [ ! -x "src/frontend/node_modules/.bin/tsc" ]; }; then \
 		echo "$(YELLOW)⚠️  Frontend dependencies not installed. Run 'make electron-install' first.$(NC)"; \
 		exit 1; \
 	fi
@@ -134,7 +135,7 @@ typecheck: ## Run type checker with ruff
 
 typecheck-frontend: ## Run TypeScript type checking
 	@echo "$(BLUE)Running TypeScript type checker...$(NC)"
-	@if [ ! -d "src/frontend/node_modules" ]; then \
+	@if [ ! -x "node_modules/.bin/tsc" ] && [ ! -x "src/frontend/node_modules/.bin/tsc" ]; then \
 		echo "$(YELLOW)⚠️  Frontend dependencies not installed. Run 'make electron-install' first.$(NC)"; \
 		exit 1; \
 	fi
@@ -269,7 +270,12 @@ build-go: ## Build Go binary for development
 	  ./src/backend
 	@echo "$(GREEN)✅ Go binary built at build/kiji-proxy (version $(VERSION))$(NC)"
 
-build-go-embed: ## Build PRODUCTION Go binary with embedded UI + model (-tags embed)
+stage-model: ## Verify model/quantized and copy it to src/backend/ for go:embed
+	@./src/scripts/verify_model.sh
+	@rm -rf src/backend/model/quantized && mkdir -p src/backend/model/quantized
+	@cp -R model/quantized/. src/backend/model/quantized/
+
+build-go-embed: stage-model ## Build PRODUCTION Go binary with embedded UI + model (-tags embed)
 	@echo "$(BLUE)Building production Go binary (embedded UI + model)...$(NC)"
 	@echo "$(BLUE)  → Building frontend (webpack production)...$(NC)"
 	@cd src/frontend && npm run build:electron
@@ -280,8 +286,6 @@ build-go-embed: ## Build PRODUCTION Go binary with embedded UI + model (-tags em
 	@echo "$(BLUE)  → Staging embed assets into src/backend/ (go:embed can't use ../ paths)...$(NC)"
 	@rm -rf src/backend/frontend/dist && mkdir -p src/backend/frontend/dist
 	@cp -R src/frontend/dist/. src/backend/frontend/dist/
-	@rm -rf src/backend/model/quantized && mkdir -p src/backend/model/quantized
-	@cp -R model/quantized/. src/backend/model/quantized/
 	@echo "$(BLUE)  → Compiling with -tags embed...$(NC)"
 	@mkdir -p build src/frontend/resources
 	@CGO_ENABLED=1 \

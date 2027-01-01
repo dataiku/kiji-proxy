@@ -1,7 +1,7 @@
 {
   "name": "kiji-privacy-proxy",
   "productName": "Kiji Privacy Proxy",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "description": "Dataiku's Kiji Privacy Proxy",
   "author": "Dataiku - Open Source Lab",
   "_comment_electronVersion": "build.electronVersion must stay in sync with the electron devDependency by hand. It can't be omitted: npm workspaces hoist electron to the repo-root node_modules, so electron-builder (run from src/frontend) can't auto-detect it and rejects the '^' range. Keep this note at the top level — electron-builder strictly validates the build object and rejects unknown keys inside it.",
@@ -32,12 +32,12 @@
     "electron-updater": "^6.8.11",
     "express": "^5.3.0",
     "http-proxy-middleware": "^4.2.2",
-    "i18next": "^26.7.1",
+    "i18next": "^27.2.11",
     "i18next-browser-languagedetector": "^8.3.1",
     "lucide-react": "^1.83.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-i18next": "^17.1.11"
+    "react-i18next": "^18.0.5"
   },
   "devDependencies": {
     "@babel/core": "^8.1.5",

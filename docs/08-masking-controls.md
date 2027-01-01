@@ -15,6 +15,8 @@ This chapter covers the controls that decide **what** Kiji masks and let you **r
 - [Mapping expiration](#mapping-expiration)
 - [PII detection sensitivity](#pii-detection-sensitivity)
 - [Choosing which entities to mask](#choosing-which-entities-to-mask)
+- [ONNX padding](#onnx-padding)
+- [Structured PII rules](#structured-pii-rules)
 - [Custom regex patterns](#custom-regex-patterns)
 - [Reviewing and deleting masked entities](#reviewing-and-deleting-masked-entities)
 - [For standalone / automation](#for-standalone--automation)
@@ -248,6 +250,32 @@ By default every type is masked. Kiji stores your choice as an *exclusion list* 
 
 ---
 
+## ONNX padding
+
+Packaged builds use dynamic padding by default. Set `ONNX_DYNAMIC_PADDING=false` to force 512 tokens. For a filesystem model that supports variable sequence lengths, set `ONNX_DYNAMIC_PADDING=true` in the backend environment and restart Kiji. Short inputs then use their actual token count. Longer messages still use overlapping windows of up to 512 tokens.
+
+If a shorter inference fails, Kiji retries at 512 tokens. A successful retry keeps that detector at 512 until it reloads. This option leaves model selection and confidence thresholds unchanged.
+
+---
+
+## Structured PII rules
+
+Overlapping enabled detections are masked across their full combined extent, including nested and crossing matches. Adjacent matches remain separate. Profile exclusions apply before merging, so disabling a label cannot hide another enabled match.
+
+Packaged builds run structured rules for email addresses, payment cards and IBANs alongside the embedded model. Filesystem builds default to `["onnx", "regex"]`. To add these rules across all profiles in a filesystem build, set the top-level `detectors` field in your proxy configuration and restart Kiji.
+
+```json
+{"detectors": ["onnx", "regex", "structured"]}
+```
+
+- **EMAIL** covers the common `name@example.org` form, including accented Latin letters.
+- **CREDITCARDNUMBER** covers Visa, Mastercard, American Express, JCB, Discover (6011 and 65) and UnionPay numbers with a valid Luhn checksum.
+- **IBAN** uses [SWIFT country lengths](https://www.swift.com/standards/data-standards/iban-international-bank-account-number) and a mod-97 checksum for AT, BE, CH, DE, ES, FR, GB, IE, IT, NL and PT.
+
+Card numbers and IBANs may contain spaces and hyphens. Rule hits have confidence 1.0, follow profile exclusions and merge with overlapping model predictions like any other match. Invalid checksums and unsupported formats can still be detected by the model. A valid checksum does not confirm that an account is active.
+
+---
+
 ## Custom regex patterns
 
 The model covers common PII, but you may have domain-specific identifiers it doesn't know about — internal employee IDs, ticket numbers, project codenames. The **Custom Regex Patterns** section lets you add those to the selected profile. Patterns only run for requests that use that profile.
@@ -272,6 +300,8 @@ Custom patterns run **in addition to** the ML model, so anything they match is m
 | Name | Pattern |
 |------|---------|
 | `EMPLOYEE_ID` | `EMP-\d{4}` |
+
+**Using your own pattern instead of a built-in type:** uncheck the type under **Entities to Mask**, then add your pattern under a **different** name, such as `COMPANY_EMAIL` rather than `EMAIL`. Unchecking a type also turns off any custom pattern with the same name, and the settings screen warns you when that happens. Only values matching your pattern are then masked. In this example, every other email address is sent to the AI provider as-is.
 
 > RE2 does not support backreferences or lookarounds. See the [RE2 syntax reference](https://github.com/google/re2/wiki/Syntax) for what's available.
 
@@ -349,7 +379,8 @@ curl -X DELETE http://localhost:8080/api/pii/profiles/healthcare
 # Make a profile the default (used when a request names no profile)
 curl -X POST http://localhost:8080/api/pii/profiles/healthcare/default
 
-# Entity types selectable for a profile (model types + the profile's regex names)
+# Entity types selectable for a profile (model types + the profile's regex names).
+# "model" lists only the model types, or null when the model is unavailable.
 curl "http://localhost:8080/api/pii/entities?profile=healthcare"
 
 # Check text for PII with a specific profile (omit "profile" for the default)

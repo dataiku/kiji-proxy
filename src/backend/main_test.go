@@ -241,3 +241,24 @@ func TestLoadProxyConfig_DesktopPreferenceDoesNotRemoveTheProxy(t *testing.T) {
 		t.Fatal("CLI env must not invent a desktop preference")
 	}
 }
+
+// Root must not create files in a Mac user's data folder, because the desktop
+// app couldn't use them afterwards.
+func TestCheckSudo(t *testing.T) {
+	for _, tc := range []struct {
+		name, goos string
+		euid       int
+		sudoUser   string
+		refused    bool
+	}{
+		{"sudo on macOS", "darwin", 0, "kim", true},
+		{"normal start on macOS", "darwin", 501, "", false},
+		{"sudo -u on macOS", "darwin", 502, "kim", false},
+		{"root service on macOS", "darwin", 0, "", false},
+		{"sudo on Linux", "linux", 0, "kim", false},
+	} {
+		if err := checkSudo(tc.goos, tc.euid, tc.sudoUser); (err != nil) != tc.refused {
+			t.Errorf("%s: got %v, want refused=%v", tc.name, err, tc.refused)
+		}
+	}
+}

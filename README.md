@@ -126,9 +126,8 @@ PROXY_UNIX_SOCKET_PATH="${XDG_RUNTIME_DIR:-/run/kiji-proxy}/kiji-proxy.sock" kij
 
 *macOS (with automatic PAC):*
 ```bash
-# Start with sudo for automatic browser configuration
-cd "/Applications/Kiji Privacy Proxy.app/Contents/Resources"
-sudo ./kiji-proxy
+# Open the app. It configures your browsers automatically, no sudo needed.
+open "/Applications/Kiji Privacy Proxy.app"
 
 # Open browser - requests to api.openai.com automatically go through proxy!
 # No configuration needed for Safari/Chrome
@@ -393,7 +392,7 @@ See [docs/04-release-management.md](docs/04-release-management.md) for release p
 
 **Do not open public issues for security vulnerabilities.**
 
-Email: opensource@dataiku.com (or contact maintainers privately)
+Email: opensource@dataiku.com (or contact maintainers privately). See [SECURITY.md](SECURITY.md) for what to include.
 
 **Security Features:**
 - All processing happens locally

@@ -235,6 +235,10 @@ def export_to_onnx(
     output_path = Path(output_path)
     output_path.mkdir(parents=True, exist_ok=True)
 
+    # This export puts the weights in model.onnx. Remove the separate weights of an
+    # earlier model, or they would be signed and packaged along with the new one.
+    (output_path / "model.onnx.data").unlink(missing_ok=True)
+
     onnx_path = output_path / "model.onnx"
 
     # Export PII detection model to ONNX

@@ -11,9 +11,7 @@ import (
 // CompositeDetector runs several detectors over the same input and merges their
 // results into a single set of entities. It implements the Detector interface, so
 // it can be used anywhere a single detector is expected (e.g. as the detector a
-// ModelManager hands out). Detectors run in the order supplied; overlapping
-// matches are reconciled by mergeChunkEntities, which prefers higher-confidence
-// spans.
+// ModelManager hands out).
 type CompositeDetector struct {
 	detectors []Detector
 }
@@ -53,9 +51,8 @@ func (c *CompositeDetector) EntityTypes() []string {
 	return types
 }
 
-// Detect runs every child detector and returns the merged set of entities. Each
-// detector's entities are treated as one group and reconciled by
-// mergeChunkEntities, which resolves overlaps in favor of higher confidence.
+// Detect runs every child detector and combines them with mergeChunkEntities,
+// which preserves the union of overlapping sensitive offsets.
 //
 // A single detector failing does not fail the whole detection: its error is
 // logged and the entities from the detectors that succeeded are still returned.
@@ -63,6 +60,7 @@ func (c *CompositeDetector) EntityTypes() []string {
 // only returns an error when every detector failed.
 func (c *CompositeDetector) Detect(ctx context.Context, input DetectorInput) (DetectorOutput, error) {
 	groups := make([][]Entity, 0, len(c.detectors))
+	var candidates []Entity
 	var errs []error
 
 	for _, d := range c.detectors {
@@ -78,6 +76,12 @@ func (c *CompositeDetector) Detect(ctx context.Context, input DetectorInput) (De
 			errs = append(errs, fmt.Errorf("detector %q: %w", d.GetName(), err))
 			continue
 		}
+		out.Entities = enabledEntities(out.Entities, input.DisabledEntities)
+		source := out.Candidates
+		if source == nil {
+			source = out.Entities
+		}
+		candidates = append(candidates, enabledEntities(source, input.DisabledEntities)...)
 		groups = append(groups, out.Entities)
 	}
 
@@ -89,8 +93,9 @@ func (c *CompositeDetector) Detect(ctx context.Context, input DetectorInput) (De
 	}
 
 	return DetectorOutput{
-		Text:     input.Text,
-		Entities: mergeChunkEntities(groups, input.Text),
+		Text:       input.Text,
+		Entities:   mergeChunkEntities(groups, input.Text),
+		Candidates: candidates,
 	}, nil
 }
 
