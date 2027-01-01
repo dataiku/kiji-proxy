@@ -921,18 +921,20 @@ func NewHandler(cfg *config.Config) (*Handler, error) {
 	// profile by the ProfileStore rather than registered here.
 	enabled := enabledDetectorSet(cfg.Detectors)
 	onnxEnabled := enabled[config.DetectorTypeONNX]
-	if cfg.EmbeddedMDeBERTa && onnxEnabled {
+	embedded := cfg.EmbeddedModel && onnxEnabled
+	if embedded {
+		// The packaged model is evaluated together with the structured rules.
 		enabled[config.DetectorTypeStructured] = true
 	}
 
 	log.Printf("[Handler] Initializing ModelManager with directory: %s (variant=%q, onnx=%t, regex=%t, structured=%t)", modelDir, cfg.ModelVariant, onnxEnabled, enabled[config.DetectorTypeRegex], enabled[config.DetectorTypeStructured])
-	if cfg.EmbeddedMDeBERTa && onnxEnabled {
-		modelManager, err = piiServices.NewMDeBERTaManager(modelDir)
+	var extra []pii.Detector
+	if enabled[config.DetectorTypeStructured] {
+		extra = append(extra, pii.NewStructuredDetector())
+	}
+	if embedded {
+		modelManager, err = piiServices.NewEmbeddedModelManager(modelDir, extra...)
 	} else {
-		var extra []pii.Detector
-		if enabled[config.DetectorTypeStructured] {
-			extra = append(extra, pii.NewStructuredDetector())
-		}
 		modelManager, err = piiServices.NewModelManager(modelDir, onnxEnabled, extra...)
 	}
 	if err != nil {

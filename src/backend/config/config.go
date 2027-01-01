@@ -128,7 +128,6 @@ func (c *MappingExpirationConfig) UnmarshalJSON(data []byte) error {
 
 // Config holds all configuration for the PII proxy service
 type Config struct {
-	EmbeddedMDeBERTa          bool `json:"-"` // Set only after embedded extraction.
 	mappingExpirationExplicit bool
 	MappingExpiration         MappingExpirationConfig `json:"mapping_expiration"`
 	Providers                 ProvidersConfig         `json:"providers"`
@@ -140,6 +139,7 @@ type Config struct {
 	TokenizerPath             string
 	ModelVariant              string // "trained" (full precision) or "quantized" (INT8). Used to derive ONNXModelDirectory when it isn't set.
 	ONNXModelDirectory        string // Explicit override; takes precedence over ModelVariant.
+	EmbeddedModel             bool   `json:"-"` // Set by main once ONNXModelDirectory holds the model packaged in the binary.
 	UIPath                    string
 	// ListenHost restricts the TCP listeners (API, transparent proxy, PAC) to one
 	// interface, e.g. "192.168.1.10". Empty means all interfaces (the historical

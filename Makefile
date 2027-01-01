@@ -2,7 +2,7 @@
 .PHONY: format lint lint-go lint-frontend lint-frontend-fix lint-all typecheck typecheck-frontend check check-all ruff-fix ruff-all
 .PHONY: test test-go test-frontend test-all test-e2e test-e2e-dataset
 .PHONY: clean clean-venv clean-all
-.PHONY: build-dmg build-linux verify-linux build-go build-go-embed
+.PHONY: build-dmg build-linux verify-linux build-go build-go-embed stage-model
 .PHONY: setup-onnx setup-tokenizers
 .PHONY: electron-build electron-run electron electron-dev electron-install
 .PHONY: list show shell jupyter info quickstart
@@ -270,13 +270,12 @@ build-go: ## Build Go binary for development
 	  ./src/backend
 	@echo "$(GREEN)✅ Go binary built at build/kiji-proxy (version $(VERSION))$(NC)"
 
-MODEL_PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
-.PHONY: stage-mdeberta
-stage-mdeberta: ## Verify and stage the pinned FP32 model for go:embed
-	@rm -rf src/backend/model/mdeberta
-	@$(MODEL_PYTHON) src/scripts/prepare_mdeberta.py src/backend/model/mdeberta
+stage-model: ## Verify model/quantized and copy it to src/backend/ for go:embed
+	@./src/scripts/verify_model.sh
+	@rm -rf src/backend/model/quantized && mkdir -p src/backend/model/quantized
+	@cp -R model/quantized/. src/backend/model/quantized/
 
-build-go-embed: stage-mdeberta ## Build PRODUCTION Go binary with embedded UI + model (-tags embed)
+build-go-embed: stage-model ## Build PRODUCTION Go binary with embedded UI + model (-tags embed)
 	@echo "$(BLUE)Building production Go binary (embedded UI + model)...$(NC)"
 	@echo "$(BLUE)  → Building frontend (webpack production)...$(NC)"
 	@cd src/frontend && npm run build:electron

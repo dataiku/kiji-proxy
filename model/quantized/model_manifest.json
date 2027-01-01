@@ -1,8 +1,9 @@
 {
+  "name": "kiji-mdeberta-v3-base-pii-v6.15-a",
   "model_path": "model/quantized",
   "hashes": {
-    "sha256": "5e2954df9de49eee4cd0bafb325be36217956332b253ceda1188edce4d3e627b",
-    "sha512": "2c4de1ca06f375d6252235c2e7a7062bf79d83370c05225e198326e9a2b42d04c73f5d2bb5d8ba6a32ac36e0f98292ce8b8257b3430ecfc4d9451b1495fb2719"
+    "sha256": "5d253596d18f05903fff2cd5cf30b4785d4be5ecdea854ecb515ebb8cff32ee9",
+    "sha512": "12e6fc5a3e88f5141b22d6bcd3dbcf944349c4212b89978d54288d02cbd80a0051c2bede28df7ad9b35639a81c8c9bcf7882c6942a0b80b84adf6f6ba73f5bf4"
   },
   "files": [
     {
@@ -15,7 +16,7 @@
     },
     {
       "path": "crf_transitions.json",
-      "sha256": "d67969c94136c894749087597fedf236d96ee907cba8386dab6eb0eed54e0aac"
+      "sha256": "ce0cb14f5a8f2c44e0dd525832e90245981c3aad244f6c3c31c4f0d720c7775d"
     },
     {
       "path": "label_mappings.json",
@@ -23,7 +24,11 @@
     },
     {
       "path": "model.onnx",
-      "sha256": "35d2c0c44a26fc4f0848ece3e40a674d4464bca99e4a7b8ce5281e2b1924298f"
+      "sha256": "00f67e55bed501e9ecec8b8ecd42a86b5421afb6529e68e63ad2f64615d3b4fd"
+    },
+    {
+      "path": "model.onnx.data",
+      "sha256": "bd3a16b7afcefb6eefb9c88b55a174817a86826b1cda0b91c6920768076d41bf"
     },
     {
       "path": "special_tokens_map.json",
