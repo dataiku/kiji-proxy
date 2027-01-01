@@ -123,16 +123,15 @@ func run(configPath *string) error {
 		log.Println("Using file system UI and model files (development mode)")
 	} else {
 		// Production mode - use embedded files
-		// Extract the model for ONNX Runtime into the app data directory. The
-		// working directory can be read-only: systemd starts the service in /,
-		// and a macOS app can be installed by an administrator.
-		modelDir := embeddedModelDir
-		if modelDir != "" {
-			modelDir = filepath.Join(paths.AppDataDir(), modelDir)
+		var packagedDir, dataDir string
+		if embeddedModelDir != "" {
+			dataDir = filepath.Join(paths.AppDataDir(), embeddedModelDir)
+			if exe, err := os.Executable(); err == nil {
+				packagedDir = filepath.Join(filepath.Dir(exe), embeddedModelDir)
+			}
 		}
-		log.Printf("Extracting embedded model files into %s ...", modelDir)
-		err := extractEmbeddedModelFiles(modelFiles, modelDir)
-		if err != nil && modelDir != "" && cfg.ONNXModelDirectory == "" {
+		modelDir, err := prepareEmbeddedModel(modelFiles, packagedDir, dataDir)
+		if err != nil && embeddedModelDir != "" && cfg.ONNXModelDirectory == "" {
 			// This binary ships its model. Starting without it would leave only
 			// the pattern-based detectors running.
 			return fmt.Errorf("extract embedded model: %w", err)
@@ -148,7 +147,7 @@ func run(configPath *string) error {
 			} else {
 				log.Printf("❌ Extracted model file NOT found at: %s (error: %v)", extractedModelPath, err)
 			}
-			// Pin runtime config to the directory we just extracted into so the
+			// Pin runtime config to the directory we just prepared so the
 			// ModelManager loads the embedded variant rather than whatever the
 			// (possibly empty) ONNXModelDirectory defaults to.
 			cfg.ONNXModelDirectory = modelDir

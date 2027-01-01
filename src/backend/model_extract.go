@@ -26,6 +26,41 @@ const staleTempAge = time.Hour
 // with the copy already on disk.
 const compareChunkSize = 1 << 20
 
+// prepareEmbeddedModel returns a folder that ONNX Runtime can load the embedded
+// model from. The macOS app also ships the model files next to the binary, in
+// packagedDir. They are used from there if they are unchanged, which needs no
+// extra disk space. Otherwise the model is extracted into dataDir. It can't go
+// into the working directory, which systemd sets to / for the service.
+func prepareEmbeddedModel(modelFS fs.FS, packagedDir, dataDir string) (string, error) {
+	if packagedDir != "" && holdsEmbeddedModel(modelFS, packagedDir) {
+		log.Printf("Using the packaged model files in %s", packagedDir)
+		return packagedDir, nil
+	}
+	log.Printf("Extracting embedded model files into %s ...", dataDir)
+	return dataDir, extractEmbeddedModelFiles(modelFS, dataDir)
+}
+
+// holdsEmbeddedModel reports whether dir has an unchanged copy of every embedded
+// model file.
+func holdsEmbeddedModel(modelFS fs.FS, dir string) bool {
+	same := false
+	err := fs.WalkDir(modelFS, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		same, err = sameContent(modelFS, path, info.Size(), filepath.Join(dir, filepath.Base(path)))
+		if err == nil && !same {
+			return fs.SkipAll
+		}
+		return err
+	})
+	return err == nil && same
+}
+
 // extractEmbeddedModelFiles extracts embedded model files into targetDir.
 //
 // Each file is streamed to disk (no full in-memory copy of model.onnx is
