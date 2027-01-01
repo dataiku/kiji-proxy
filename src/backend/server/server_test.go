@@ -714,6 +714,51 @@ func TestNewServer_DesktopOffKeepsProxyButDoesNotIntercept(t *testing.T) {
 	}
 }
 
+// The callers guard with systemProxyManager != nil, so an unset manager has to
+// be a nil interface and not an interface holding a nil pointer.
+func TestNewServer_SystemProxyManagerIsNilWithoutPAC(t *testing.T) {
+	constructors := map[string]func(*config.Config) (*Server, error){
+		"NewServer": func(cfg *config.Config) (*Server, error) {
+			return NewServer(cfg, "test-version")
+		},
+		"NewServerWithEmbedded": func(cfg *config.Config) (*Server, error) {
+			return NewServerWithEmbedded(cfg, nil, nil, "test-version")
+		},
+	}
+	cases := []struct {
+		name        string
+		transparent bool
+		pac         bool
+	}{
+		{name: "transparent proxy off", transparent: false, pac: true},
+		{name: "PAC off", transparent: true, pac: false},
+	}
+	for constructor, newServer := range constructors {
+		for _, tc := range cases {
+			t.Run(constructor+"/"+tc.name, func(t *testing.T) {
+				redirectDataDir(t)
+				tmp := t.TempDir()
+				cfg := config.DefaultConfig()
+				cfg.Database.Path = filepath.Join(tmp, "test.db")
+				cfg.ONNXModelDirectory = filepath.Join(tmp, "no-such-model")
+				cfg.ServeUI = false
+				cfg.Proxy.TransparentEnabled = tc.transparent
+				cfg.Proxy.EnablePAC = tc.pac
+
+				s, err := newServer(cfg)
+				if err != nil {
+					t.Fatalf("%s: %v", constructor, err)
+				}
+				t.Cleanup(func() { _ = s.handler.Close() })
+
+				if s.systemProxyManager != nil {
+					t.Fatalf("systemProxyManager = %#v, want nil", s.systemProxyManager)
+				}
+			})
+		}
+	}
+}
+
 func TestToggleOnEnablesSystemProxyAndOffDisablesIt(t *testing.T) {
 	s := newTestServer(t)
 	fake := &recordingSystemProxy{}
