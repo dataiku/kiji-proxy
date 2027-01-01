@@ -228,6 +228,12 @@ func loadApplicationConfig(cfg *config.Config) {
 	if listenHost := os.Getenv("KIJI_LISTEN_HOST"); listenHost != "" {
 		cfg.ListenHost = listenHost
 	}
+	if trusted := os.Getenv("KIJI_TRUSTED_PROXIES"); trusted != "" {
+		// Comma-separated IPs/CIDRs; validated (and empty entries dropped) when
+		// the server is built.
+		cfg.TrustedProxies = strings.Split(trusted, ",")
+		log.Printf("Trusting X-Forwarded-For from: %s", trusted)
+	}
 	if socketPath := os.Getenv("PROXY_UNIX_SOCKET_PATH"); socketPath != "" {
 		cfg.UnixSocketPath = socketPath
 	}

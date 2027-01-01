@@ -130,11 +130,13 @@ All other credentials live in environments — see §2. No PATs are required any
 | `release.yml` (create-release) | same as above (needs all 3 builds) | `contents: write` | — | `GITHUB_TOKEN` | `ubuntu-latest` |
 | `release.yml` (publish-homebrew-tap) | same as above (needs `create-release`); skips alpha/beta/rc | `contents: read` | `Homebrew Release` | `HOMEBREW_TAP_APP_PRIVATE_KEY`, `vars.HOMEBREW_TAP_APP_CLIENT_ID` (env-scoped) | `ubuntu-latest` |
 | `lint-and-test.yml` | `push`/`pull_request` on `main`/`develop` | default | — | — | `ubuntu-latest` (×5 jobs) |
-| `semantic-pr.yml` | `pull_request_target`: opened/edited/synchronize | `pull-requests: write`, `contents: read` | — | `GITHUB_TOKEN` | `ubuntu-latest` |
+| `semantic-pr.yml` | `pull_request`: opened/edited/synchronize/reopened | `pull-requests: write` (read-only on fork PRs), `contents: read` | — | `GITHUB_TOKEN` | `ubuntu-latest` |
 | `cleanup-artifacts.yml` | daily 02:00 UTC, `workflow_dispatch` | `actions: write` | — | — | `ubuntu-latest` |
 | `cla.yml` | `issue_comment: created`, `pull_request_target` | `actions: write`, `contents: write`, `pull-requests: write`, `statuses: write` | — | `GITHUB_TOKEN` | `ubuntu-latest` |
 
-> `pull_request_target` (used by `semantic-pr.yml` and `cla.yml`) runs in the context of the base repo with access to secrets. Be careful when editing — these workflows must not check out and execute untrusted PR code.
+> `pull_request_target` (used by `cla.yml`) runs in the context of the base repo with access to secrets. Be careful when editing — it must not check out and execute untrusted PR code. Since 2026-12-02 GitHub blocks `pull_request_target` by default in public repos, so `cla.yml` only runs if an Actions event policy allows it (see #740 and [Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target)).
+>
+> `semantic-pr.yml` uses `pull_request` instead. On fork PRs its token is read-only, so it skips the sticky comments there and writes the title/scope warnings to the job summary.
 
 ---
 
@@ -180,6 +182,8 @@ For Dependabot PRs to pass the `semantic-pr.yml` check, the PR title prefix (`ci
 ## 9. PR-scope Check
 
 `semantic-pr.yml` runs `.github/scripts/classify-pr-files.sh`, which categorizes changed files into: `ci`, `test`, `docs`, `chore`, `code`. A PR touching **3 or more** of those categories **fails the check**. Files matching no rule fall into `other` and are ignored for the count.
+
+Changesets (`.changeset/*`) are classified as `other`, and test files are not counted as a separate area when code is present — CONTRIBUTING requires tests alongside code, so a PR with source, its tests, and a changeset is one area, not three.
 
 Classification rules live in the script — update both the script and this doc together if you add new top-level directories.
 

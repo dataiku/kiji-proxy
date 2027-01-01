@@ -151,15 +151,18 @@ cp "$LIB_PATH" ./build/libonnxruntime.so
 **Option 3: Manual Download:**
 
 ```bash
-# macOS ARM64 (Apple Silicon)
-wget https://github.com/microsoft/onnxruntime/releases/download/v1.24.2/onnxruntime-osx-arm64-1.24.2.tgz
-tar -xzf onnxruntime-osx-arm64-1.24.2.tgz
-cp onnxruntime-osx-arm64-1.24.2/lib/libonnxruntime.1.24.2.dylib build/
+# The microsoft/onnxruntime GitHub releases are no longer available, so take
+# the library from the official PyPI package instead.
 
-# Linux
-wget https://github.com/microsoft/onnxruntime/releases/download/v1.24.2/onnxruntime-linux-x64-1.24.2.tgz
-tar -xzf onnxruntime-linux-x64-1.24.2.tgz
-cp onnxruntime-linux-x64-1.24.2/lib/libonnxruntime.so.1.24.2 build/libonnxruntime.so
+# macOS ARM64 (Apple Silicon)
+uv venv --python 3.13 && uv pip install onnxruntime==1.24.2
+cp "$(find .venv -name 'libonnxruntime*.dylib' | head -1)" build/libonnxruntime.1.24.2.dylib
+
+# Linux (x86_64)
+cd build
+curl -fLO https://files.pythonhosted.org/packages/ac/62/6f2851cf3237a91bc04cdb35434293a623d4f6369f79836929600da574ba/onnxruntime-1.24.2-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+unzip -o -j onnxruntime-1.24.2-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl onnxruntime/capi/libonnxruntime.so.1.24.2
+ln -sf libonnxruntime.so.1.24.2 libonnxruntime.so
 ```
 
 **Verify:**
@@ -783,10 +786,12 @@ to `127.0.0.1` then reach that other process instead (symptom: unexpected 404s
 such as `{"error":{"code":"not_found","message":"no such route"}}`). Set
 `KIJI_LISTEN_HOST=127.0.0.1` to bind loopback only, so a collision fails at
 startup with `bind: address already in use`. The desktop app sets this
-automatically. With a loopback host the API and transparent proxy listeners
-also refuse to start when another process holds the port on `[::1]` (where
-`localhost` may resolve) or, on macOS, on `0.0.0.0` or `[::]`, because a
-`127.0.0.1` bind alone would succeed next to those.
+automatically. A loopback host (`127.0.0.1`, `localhost` or `::1`) always means
+both loopback addresses: the API, transparent proxy and PAC listeners bind
+`127.0.0.1` and `[::1]` (only `127.0.0.1` if IPv6 is unavailable), so clients
+reach Kiji whichever address `localhost` resolves to. They refuse to start when
+another process holds the port on either address or, on macOS, on `0.0.0.0` or
+`[::]`, because a loopback bind alone would succeed next to those.
 
 ## Adding a New LLM Provider
 

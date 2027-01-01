@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -41,6 +42,25 @@ func doProfiles(t *testing.T, store *piiServices.ProfileStore, method, path, bod
 		}
 	}
 	return w.Code, out
+}
+
+// The settings page relies on "model" to tell a built-in type from a custom
+// pattern, including one that reuses a built-in name.
+func TestPIIEntitiesAPI_ModelLabels(t *testing.T) {
+	store := newTestProfileStore(t)
+	code, created := doProfiles(t, store, http.MethodPost, "/api/pii/profiles",
+		`{"name":"Healthcare","custom_regexes":[{"name":"EMAIL","pattern":"x"},{"name":"MRN","pattern":"y"}]}`)
+	if code != http.StatusCreated {
+		t.Fatalf("POST create = %d %v", code, created)
+	}
+	code, got := doProfiles(t, store, http.MethodGet, "/api/pii/entities?profile=healthcare", "")
+	want := map[string]interface{}{
+		"available": []interface{}{"EMAIL", "MRN", "PHONE"},
+		"model":     []interface{}{"EMAIL", "PHONE"},
+	}
+	if code != http.StatusOK || !reflect.DeepEqual(got, want) {
+		t.Errorf("GET entities = %d %v, want %v", code, got, want)
+	}
 }
 
 func TestPIIProfilesAPI_CRUD(t *testing.T) {

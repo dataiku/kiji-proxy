@@ -64,8 +64,9 @@ type ProvidersConfig struct {
 // detectors run. DetectorTypeONNX is the trained model; DetectorTypeRegex runs
 // the user-supplied CustomRegexes.
 const (
-	DetectorTypeONNX  = "onnx"
-	DetectorTypeRegex = "regex"
+	DetectorTypeONNX       = "onnx"
+	DetectorTypeRegex      = "regex"
+	DetectorTypeStructured = "structured"
 )
 
 // DefaultDetectors is the detector set used when none is configured.
@@ -140,12 +141,20 @@ type Config struct {
 	ONNXModelDirectory        string // Explicit override; takes precedence over ModelVariant.
 	UIPath                    string
 	// ListenHost restricts the TCP listeners (API, transparent proxy, PAC) to one
-	// interface, e.g. "127.0.0.1". Empty means all interfaces (the historical
-	// default, needed for Docker/server deploys). Set via KIJI_LISTEN_HOST; the
-	// desktop app sets it to loopback so a port collision fails with
-	// "address already in use" instead of silently sharing the port with another
-	// process bound to 127.0.0.1.
+	// interface, e.g. "192.168.1.10". Empty means all interfaces (the historical
+	// default, needed for Docker/server deploys). A loopback value ("127.0.0.1",
+	// "localhost" or "::1") means both 127.0.0.1 and [::1]. Set via
+	// KIJI_LISTEN_HOST; the desktop app sets it to loopback so a port collision
+	// fails with "address already in use" instead of silently sharing the port
+	// with another process bound to 127.0.0.1.
 	ListenHost string
+	// TrustedProxies lists the reverse proxies (IPs or CIDR ranges, e.g.
+	// "10.0.0.0/8") allowed to report the real client address in
+	// X-Forwarded-For. The per-client API rate limits key on that address when
+	// the request comes from one of these peers; otherwise the header is
+	// ignored. Empty (the default, and the desktop app) never reads the header.
+	// Set via KIJI_TRUSTED_PROXIES as a comma-separated list.
+	TrustedProxies []string `json:"trusted_proxies"`
 	// ServeUI controls whether the embedded web UI is served on "/". Defaults to
 	// true; set the KIJI_SERVE_UI=false env var for an API-only (headless) server.
 	ServeUI bool `json:"serve_ui"`
@@ -154,7 +163,7 @@ type Config struct {
 	BasicAuth BasicAuthConfig `json:"basic_auth"`
 	Proxy     ProxyConfig     `json:"Proxy"`
 	// Detectors selects which PII detectors run, in order. Recognized values are
-	// "onnx" and "regex" (see DetectorType* constants). Defaults to both.
+	// "onnx", "regex" and "structured". Structured rules are opt-in.
 	Detectors []string `json:"detectors"`
 	// CustomRegexes seed the default PII profile's regex patterns on first run
 	// (when no pii_profiles.json exists yet). Each entry pairs a name (used as

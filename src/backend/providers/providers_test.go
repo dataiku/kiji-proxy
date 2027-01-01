@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	pii "github.com/dataiku/kiji-proxy/src/backend/pii/detectors"
@@ -1056,6 +1057,53 @@ func TestAnthropicProvider_CreateMaskedRequest(t *testing.T) {
 	})
 }
 
+func TestAnthropicProvider_CreateMaskedRequest_SystemPrompt(t *testing.T) {
+	p := NewAnthropicProvider("api.anthropic.com", "sk-test", nil)
+
+	t.Run("masks top-level string system prompt", func(t *testing.T) {
+		data := makeOpenAIRequest([]map[string]interface{}{
+			{"role": "user", "content": "Hi"},
+		})
+		data["system"] = "Hello John Doe"
+
+		mapping, entities, err := p.CreateMaskedRequest(data, replaceMaskPII)
+		if err != nil {
+			t.Fatalf("CreateMaskedRequest() error = %v", err)
+		}
+		if got := data["system"]; got != "Hello Jane Smith" {
+			t.Errorf("system = %q, want %q", got, "Hello Jane Smith")
+		}
+		if len(mapping) == 0 || len(*entities) == 0 {
+			t.Error("expected mapping and entities from system prompt")
+		}
+	})
+
+	t.Run("masks top-level system text blocks", func(t *testing.T) {
+		data := makeOpenAIRequest([]map[string]interface{}{
+			{"role": "user", "content": "Hi"},
+		})
+		data["system"] = []interface{}{
+			map[string]interface{}{"type": "text", "text": "Hello John Doe"},
+			map[string]interface{}{"type": "text", "text": "no pii here"},
+		}
+
+		mapping, _, err := p.CreateMaskedRequest(data, replaceMaskPII)
+		if err != nil {
+			t.Fatalf("CreateMaskedRequest() error = %v", err)
+		}
+		blocks := data["system"].([]interface{})
+		if got := blocks[0].(map[string]interface{})["text"]; got != "Hello Jane Smith" {
+			t.Errorf("system[0].text = %q, want %q", got, "Hello Jane Smith")
+		}
+		if got := blocks[1].(map[string]interface{})["text"]; got != "no pii here" {
+			t.Errorf("system[1].text = %q, want unchanged", got)
+		}
+		if len(mapping) == 0 {
+			t.Error("expected non-empty mapping")
+		}
+	})
+}
+
 func TestAnthropicProvider_RestoreMaskedResponse(t *testing.T) {
 	p := NewAnthropicProvider("api.anthropic.com", "sk-test", nil)
 
@@ -1214,6 +1262,33 @@ func TestGeminiProvider_CreateMaskedRequest(t *testing.T) {
 			t.Error("expected non-empty entities")
 		}
 	})
+}
+
+func TestGeminiProvider_CreateMaskedRequest_SystemInstruction(t *testing.T) {
+	p := NewGeminiProvider("generativelanguage.googleapis.com", "key", nil)
+
+	for _, key := range []string{"systemInstruction", "system_instruction"} {
+		t.Run("masks "+key, func(t *testing.T) {
+			data := makeGeminiRequest([]map[string]interface{}{
+				{"role": "user", "parts": []interface{}{map[string]interface{}{"text": "Hi"}}},
+			})
+			data[key] = map[string]interface{}{
+				"parts": []interface{}{map[string]interface{}{"text": "Hello John Doe"}},
+			}
+
+			mapping, entities, err := p.CreateMaskedRequest(data, replaceMaskPII)
+			if err != nil {
+				t.Fatalf("CreateMaskedRequest() error = %v", err)
+			}
+			parts := data[key].(map[string]interface{})["parts"].([]interface{})
+			if got := parts[0].(map[string]interface{})["text"]; got != "Hello Jane Smith" {
+				t.Errorf("%s text = %q, want %q", key, got, "Hello Jane Smith")
+			}
+			if len(mapping) == 0 || len(*entities) == 0 {
+				t.Error("expected mapping and entities from system instruction")
+			}
+		})
+	}
 }
 
 func TestGeminiProvider_RestoreMaskedResponse(t *testing.T) {
@@ -1498,6 +1573,55 @@ func TestProviders_GetProviderFromPath(t *testing.T) {
 			t.Error("provider field should be stripped from body")
 		}
 	})
+}
+
+// Chat Completions style `content` may be an array of typed parts; the text
+// parts must be masked and extracted like plain string content.
+func TestChatProviders_ContentParts(t *testing.T) {
+	providers := map[string]Provider{
+		"openai":  NewOpenAIProvider("api.openai.com", "sk-test", nil),
+		"mistral": NewMistralProvider("api.mistral.ai", "key", nil),
+		"custom":  NewCustomProvider("custom.example.com", "key", nil),
+	}
+	mask := func(text string, _ string) (string, map[string]string, []pii.Entity) {
+		masked := strings.ReplaceAll(text, "jane@example.com", "masked@example.com")
+		if masked == text {
+			return text, nil, nil
+		}
+		return masked, map[string]string{"masked@example.com": "jane@example.com"}, []pii.Entity{{Text: "jane@example.com"}}
+	}
+
+	for name, p := range providers {
+		t.Run(name, func(t *testing.T) {
+			imagePart := map[string]interface{}{"type": "image_url", "image_url": "https://example.com/a.png"}
+			textPart := map[string]interface{}{"type": "text", "text": "mail jane@example.com"}
+			data := makeOpenAIRequest([]map[string]interface{}{
+				{"role": "user", "content": []interface{}{textPart, imagePart}},
+			})
+
+			got, err := p.ExtractRequestText(data)
+			if err != nil {
+				t.Fatalf("ExtractRequestText() error = %v", err)
+			}
+			if want := "mail jane@example.com\n"; got != want {
+				t.Errorf("ExtractRequestText() = %q, want %q", got, want)
+			}
+
+			mapping, entities, err := p.CreateMaskedRequest(data, mask)
+			if err != nil {
+				t.Fatalf("CreateMaskedRequest() error = %v", err)
+			}
+			if textPart["text"] != "mail masked@example.com" {
+				t.Errorf("text part = %q, want it masked", textPart["text"])
+			}
+			if imagePart["image_url"] != "https://example.com/a.png" {
+				t.Errorf("image part changed: %v", imagePart)
+			}
+			if mapping["masked@example.com"] != "jane@example.com" || len(*entities) != 1 {
+				t.Errorf("mapping = %v, entities = %v", mapping, *entities)
+			}
+		})
+	}
 }
 
 func TestProviders_GetProviderFromHost(t *testing.T) {

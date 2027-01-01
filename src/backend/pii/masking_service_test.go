@@ -51,6 +51,13 @@ func (p *stubDetectorProvider) GetDetectorWith(extra ...detectors.Detector) (det
 	return p.detector, nil
 }
 
+func (p *stubDetectorProvider) EntityTypes() ([]string, error) {
+	if p.err != nil {
+		return nil, p.err
+	}
+	return p.detector.EntityTypes(), nil
+}
+
 // resolveTestProfile builds a ResolvedProfile through a ProfileStore (no
 // persistence, regex detector enabled) so tests exercise the real compilation.
 func resolveTestProfile(t *testing.T, p config.PIIProfile) *ResolvedProfile {
@@ -360,6 +367,30 @@ func TestMaskText_IndexEditDoesNotMoveSpansToItsLeft(t *testing.T) {
 	}
 }
 
+// TestMaskText_SweepDoesNotRemaskInsideDummyNextToAlias: an absorbed fragment
+// ("Zev") repeats in the text, and both its dummy and the dummy of the full
+// value contain another original ("ALPHA"). Neither dummy may be swept.
+func TestMaskText_SweepDoesNotRemaskInsideDummyNextToAlias(t *testing.T) {
+	text := "Zev Quill met Zev. ALPHA, ALPHA"
+	c := detectors.NewCompositeDetector(&stubDetector{entities: []detectors.Entity{
+		entityAt(t, text, "Zev Quill", "SURNAME"),
+		entityAt(t, text, "Zev", "FIRSTNAME"),
+		entityAt(t, text, "ALPHA", "CODE"),
+	}})
+	svc := NewMaskingService(&stubDetectorProvider{detector: c}, NewGeneratorService(), NewPIIMappingWithDB(newTestDB(t), true))
+	pinMapping(t, svc, "Zev Quill", "ZZALPHA", "SURNAME")
+	pinMapping(t, svc, "Zev", "QALPHA", "FIRSTNAME")
+	pinMapping(t, svc, "ALPHA", "BETA", "CODE")
+
+	result := mustMaskText(t, svc, text, "[test]")
+	if want := "ZZALPHA met QALPHA. BETA, BETA"; result.MaskedText != want {
+		t.Fatalf("got %q, want %q", result.MaskedText, want)
+	}
+	if restored := svc.RestorePII(result.MaskedText, result.MaskedToOriginal); restored != text {
+		t.Errorf("RestorePII = %q, want %q", restored, text)
+	}
+}
+
 func pinMapping(t *testing.T, svc *MaskingService, original, dummy, label string) {
 	t.Helper()
 	got, err := svc.mapping.AddMapping(context.Background(), original, dummy, label, 0.9)
@@ -654,4 +685,192 @@ func mustMaskText(t *testing.T, svc *MaskingService, text, prefix string, profil
 		t.Fatal(err)
 	}
 	return result
+}
+
+// Exercise actual replacement and restoration after cross-label normalization.
+func TestMaskText_OverlapUnionRoundTrip(t *testing.T) {
+	for _, value := range []string{"48372610592847361059", "李민서é", "FrançoisMartin"} {
+		t.Run(value, func(t *testing.T) {
+			text := "📨 " + value + " / public"
+			a := len("📨 ")
+			b := a + len(value)
+			shortEnd := a + len(string([]rune(value)[:1]))
+			es := []detectors.Entity{
+				{Text: value, Label: "IBAN", StartPos: a, EndPos: b, Confidence: .6},
+				{Text: text[a:shortEnd], Label: "CREDITCARDNUMBER", StartPos: a, EndPos: shortEnd, Confidence: .9},
+			}
+			c := detectors.NewCompositeDetector(&stubDetector{entities: es}, detectors.NewStructuredDetector())
+			svc := NewMaskingService(&stubDetectorProvider{detector: c}, NewGeneratorService(), nil)
+			got, err := svc.MaskText(context.Background(), text, nil, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got.Entities) != 1 || got.Entities[0].StartPos != a || got.Entities[0].EndPos != b {
+				t.Fatalf("lost coverage: %+v", got.Entities)
+			}
+			if !utf8.ValidString(got.MaskedText) || !strings.HasPrefix(got.MaskedText, "📨 ") || !strings.HasSuffix(got.MaskedText, " / public") {
+				t.Fatal("damaged context")
+			}
+			if restored := svc.RestorePII(got.MaskedText, got.MaskedToOriginal); restored != text {
+				t.Fatalf("restoration failed: %q", restored)
+			}
+			for _, disabled := range []string{"IBAN", "CREDITCARDNUMBER"} {
+				p := resolveTestProfile(t, config.PIIProfile{DisabledEntities: []string{disabled}})
+				result, err := svc.MaskText(context.Background(), text, p, "")
+				if err != nil || len(result.Entities) != 1 {
+					t.Fatalf("disabled path: %v %+v", err, result.Entities)
+				}
+				wantEnd := b
+				if disabled == "IBAN" {
+					wantEnd = shortEnd
+				}
+				if result.Entities[0].EndPos != wantEnd {
+					t.Fatal("disabled prediction altered coverage")
+				}
+				if svc.RestorePII(result.MaskedText, result.MaskedToOriginal) != text {
+					t.Fatal("disabled path restoration failed")
+				}
+			}
+		})
+	}
+}
+
+func TestMaskText_RegexOnlyOverlap(t *testing.T) {
+	text := "public 48372610592847361059 done"
+	regex, err := detectors.NewRegexDetector([]detectors.RegexPattern{{Name: "IBAN", Pattern: `48372610592847361059`}, {Name: "CREDITCARDNUMBER", Pattern: `483726`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewMaskingService(&stubDetectorProvider{detector: regex}, NewGeneratorService(), nil)
+	for _, disabled := range []string{"", "IBAN", "CREDITCARDNUMBER"} {
+		var profile *ResolvedProfile
+		if disabled != "" {
+			profile = resolveTestProfile(t, config.PIIProfile{DisabledEntities: []string{disabled}})
+		}
+		got, err := svc.MaskText(context.Background(), text, profile, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Entities) != 1 {
+			t.Fatalf("unresolved overlaps: %+v", got.Entities)
+		}
+		wantEnd := 27
+		if disabled == "IBAN" {
+			wantEnd = 13
+		}
+		if got.Entities[0].StartPos != 7 || got.Entities[0].EndPos != wantEnd {
+			t.Fatalf("wrong coverage: %+v", got.Entities)
+		}
+		if svc.RestorePII(got.MaskedText, got.MaskedToOriginal) != text {
+			t.Fatal("regex restoration failed")
+		}
+	}
+}
+
+func TestMaskText_OverlapInvalidUTF8OffsetsUseFallback(t *testing.T) {
+	text := "前李後"
+	broken := detectors.Entity{Text: "李", Label: "FIRSTNAME", StartPos: 4, EndPos: 5, Confidence: .9}
+	composite := detectors.NewCompositeDetector(&stubDetector{entities: []detectors.Entity{broken}})
+	svc := NewMaskingService(&stubDetectorProvider{detector: composite}, NewGeneratorService(), nil)
+	got, err := svc.MaskText(context.Background(), text, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !utf8.ValidString(got.MaskedText) || strings.Contains(got.MaskedText, "李") {
+		t.Fatal("invalid offsets corrupted output")
+	}
+	if svc.RestorePII(got.MaskedText, got.MaskedToOriginal) != text {
+		t.Fatal("restoration failed")
+	}
+}
+
+func TestMaskText_OverlapRetainsRepeatedName(t *testing.T) {
+	text := "ZevQuill met Zev."
+	for _, disabled := range []string{"", "FIRSTNAME", "SURNAME"} {
+		c := detectors.NewCompositeDetector(&stubDetector{entities: []detectors.Entity{
+			{Text: "ZevQuill", Label: "SURNAME", StartPos: 0, EndPos: 8, Confidence: .6},
+			{Text: "Zev", Label: "FIRSTNAME", StartPos: 0, EndPos: 3, Confidence: .9},
+		}}, detectors.NewStructuredDetector())
+		svc := NewMaskingService(&stubDetectorProvider{detector: c}, NewGeneratorService(), nil)
+		var p *ResolvedProfile
+		if disabled != "" {
+			p = resolveTestProfile(t, config.PIIProfile{DisabledEntities: []string{disabled}})
+		}
+		got, err := svc.MaskText(context.Background(), text, p, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if disabled == "FIRSTNAME" {
+			if !strings.HasSuffix(got.MaskedText, " met Zev.") {
+				t.Fatal("disabled alias was masked")
+			}
+		} else if strings.HasSuffix(got.MaskedText, "Zev.") {
+			t.Fatal("repeat name exposed after normalization")
+		}
+		if svc.RestorePII(got.MaskedText, got.MaskedToOriginal) != text {
+			t.Fatal("alias restoration failed")
+		}
+	}
+}
+
+// A fragment absorbed by a longer detection is masked where it repeats as a
+// whole word, never inside an unrelated word. In want, {x} is x's dummy.
+func TestMaskText_AliasWholeWordsOnly(t *testing.T) {
+	tests := []struct {
+		name, text, full, fragment, want string
+	}{
+		{"inside other words", "Johnson is a person with a reason", "Johnson", "son", "{Johnson} is a person with a reason"},
+		{"standalone repeat", "Johnson is a person, son. (son) son's", "Johnson", "son", "{Johnson} is a person, {son}. ({son}) {son}'s"},
+		{"repeat of the full value", "Zev Quill met Zev. Zev Quill left", "Zev Quill", "Zev", "{Zev Quill} met {Zev}. {Zev Quill} left"},
+		{"digits and underscore", "Johnson son2 2son son_id son", "Johnson", "son", "{Johnson} son2 2son son_id {son}"},
+		{"accented letters", "Johnson éson soné son", "Johnson", "son", "{Johnson} éson soné {son}"},
+		{"combining marks", "Johnson e\u0301son son\u0301 son", "Johnson", "son", "{Johnson} e\u0301son son\u0301 {son}"},
+		{"cyrillic", "Иванов, Ивановка, Иван", "Иванов", "Иван", "{Иванов}, {Иванов}ка, {Иван}"},
+		{"cyrillic inside word", "Петрович Петрушка Петр", "Петрович", "Петр", "{Петрович} Петрушка {Петр}"},
+		{"chinese", "王小明说小明来了", "王小明", "小明", "{王小明}说{小明}来了"},
+		{"japanese", "山田太郎です。太郎さんは", "山田太郎", "太郎", "{山田太郎}です。{太郎}さんは"},
+		{"japanese long vowel", "メアリー・スミスとメアリー3人", "メアリー・スミス", "メアリー", "{メアリー・スミス}と{メアリー}3人"},
+		{"japanese combining mark", "Zev Quillか\u3099Zevと", "Zev Quill", "Zev", "{Zev Quill}か\u3099{Zev}と"},
+		{"korean", "이민서가 왔고 민서는 갔다", "이민서", "민서", "{이민서}가 왔고 {민서}는 갔다"},
+		{"latin next to cjk", "Zev QuillとZevさん", "Zev Quill", "Zev", "{Zev Quill}と{Zev}さん"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			full := entityAt(t, tc.text, tc.full, "SURNAME")
+			at := strings.Index(tc.full, tc.fragment)
+			c := detectors.NewCompositeDetector(&stubDetector{entities: []detectors.Entity{
+				full, entity(tc.fragment, "FIRSTNAME", full.StartPos+at, full.StartPos+at+len(tc.fragment)),
+			}})
+			svc := NewMaskingService(&stubDetectorProvider{detector: c}, NewGeneratorService(), NewPIIMappingWithDB(newTestDB(t), true))
+
+			got := mustMaskText(t, svc, tc.text, "[test]")
+
+			want := tc.want
+			for masked, original := range got.MaskedToOriginal {
+				want = strings.ReplaceAll(want, "{"+original+"}", masked)
+			}
+			if got.MaskedText != want {
+				t.Errorf("MaskedText = %q, want %q", got.MaskedText, want)
+			}
+			if restored := svc.RestorePII(got.MaskedText, got.MaskedToOriginal); restored != tc.text {
+				t.Errorf("restored %q, want %q", restored, tc.text)
+			}
+		})
+	}
+}
+
+// The original text decides the boundary, not a dummy that replaced a neighbor.
+func TestMaskText_AliasNextToReplacedEntity(t *testing.T) {
+	text := "Zev Quill 田中Zev"
+	c := detectors.NewCompositeDetector(&stubDetector{entities: []detectors.Entity{
+		entityAt(t, text, "Zev Quill", "SURNAME"),
+		entityAt(t, text, "Zev", "FIRSTNAME"),
+		entityAt(t, text, "田中", "SURNAME"),
+	}})
+	// Without a mapping store, every repeat must still share one dummy.
+	svc := NewMaskingService(&stubDetectorProvider{detector: c}, NewGeneratorService(), nil)
+	got := mustMaskText(t, svc, text, "[test]")
+	if strings.HasSuffix(got.MaskedText, "Zev") {
+		t.Fatalf("repeated name exposed: %q", got.MaskedText)
+	}
 }

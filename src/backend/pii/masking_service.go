@@ -3,8 +3,11 @@ package pii
 import (
 	"context"
 	"log"
+	"slices"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	detectors "github.com/dataiku/kiji-proxy/src/backend/pii/detectors"
 	"github.com/dataiku/kiji-proxy/src/backend/processor"
@@ -27,6 +30,9 @@ type MaskedResult struct {
 // extra detectors (e.g. a profile's regex detector) run alongside the model.
 type DetectorProvider interface {
 	GetDetectorWith(extra ...detectors.Detector) (detectors.Detector, error)
+	// EntityTypes returns the complete set of labels the configured detectors can
+	// emit, or an error when it can't be determined (e.g. the model is down).
+	EntityTypes() ([]string, error)
 }
 
 // MaskingService handles PII detection and masking
@@ -113,6 +119,7 @@ func (r *MaskingRequest) MaskText(text string, logPrefix string) MaskedResult {
 			extra = append(extra, profile.regex)
 		}
 		input.EntityConfidenceThreshold = profile.Confidence
+		input.DisabledEntities = profile.disabled
 	}
 	detector, err := s.detectorProvider.GetDetectorWith(extra...)
 
@@ -172,13 +179,27 @@ func (r *MaskingRequest) MaskText(text string, logPrefix string) MaskedResult {
 		}
 	}
 
+	// Keep constituent aliases when they also occur outside the merged spans.
+	// They are replaced by position, never by the duplicate sweep, because only
+	// the original text shows whether an occurrence is a whole word.
+	aliases := duplicateAliases(text, entities, piiFound.Candidates, input.DisabledEntities)
+	aliasDummies := make(map[string]string, len(aliases))
+	for _, a := range aliases {
+		aliasDummies[a.Text] = ""
+	}
+	mappings := append([]detectors.Entity(nil), entities...)
+	mappings = append(mappings, aliases...)
+	sort.SliceStable(mappings, func(i, j int) bool {
+		return mappings[i].StartPos > mappings[j].StartPos
+	})
+
 	// Byte spans [start, end) of the dummies placed below, in maskedText coordinates.
 	var placedSpans [][2]int
 
 	// Replace PII with masked text and create mapping
-	// Entities are sorted by StartPos descending, so replacing from end to start
+	// Mappings are sorted by StartPos descending, so replacing from end to start
 	// preserves earlier byte offsets.
-	for _, entity := range entities {
+	for _, entity := range mappings {
 		if err := r.ctx.Err(); err != nil {
 			r.err = err
 			return MaskedResult{}
@@ -187,39 +208,18 @@ func (r *MaskingRequest) MaskText(text string, logPrefix string) MaskedResult {
 		if originalText == "" {
 			continue
 		}
+		aliasDummy, isAlias := aliasDummies[originalText]
 
-		// Reuse a previously assigned dummy if we have one, so the same original
-		// PII maps to the same dummy across requests. Generate + persist on miss.
-		var maskedEntityText string
-		if r.session != nil {
-			dummy, ok, err := r.session.dummy(r.ctx, originalText)
-			if err != nil {
-				r.err = err
-				return MaskedResult{}
-			}
-			if ok {
-				maskedEntityText = dummy
-			} else {
-				maskedEntityText = s.generator.GenerateReplacement(entity.Label, originalText)
-				if stored, err := s.mapping.AddMapping(r.ctx, originalText, maskedEntityText, entity.Label, entity.Confidence, func() string { return s.generator.GenerateReplacement(entity.Label, originalText) }); err == nil {
-					maskedEntityText = stored
-				} else {
-					if r.ctx.Err() != nil {
-						r.err = r.ctx.Err()
-						return MaskedResult{}
-					}
-					// Never emit a reused token if storage failed: it could unmask to someone
-					// else's value. Only this request can restore an unrecorded fresh token.
-					maskedEntityText = freshMappingPlaceholder()
-				}
-				r.session.remember(originalText, maskedEntityText)
-			}
-		} else {
-			maskedEntityText = s.generator.GenerateReplacement(entity.Label, originalText)
+		maskedEntityText := r.replacementFor(entity, aliasDummy)
+		if r.err != nil {
+			return MaskedResult{}
 		}
 
 		// Store mapping for restoration
 		maskedToOriginal[maskedEntityText] = originalText
+		if isAlias {
+			aliasDummies[originalText] = maskedEntityText
+		}
 
 		// Use position-based replacement to avoid matching the wrong occurrence
 		// (e.g., a single letter "s" from a possessive suffix)
@@ -248,7 +248,7 @@ func (r *MaskingRequest) MaskText(text string, logPrefix string) MaskedResult {
 	// (e.g. "Timothy").
 	sweeps := make([]sweep, 0, len(maskedToOriginal))
 	for masked, original := range maskedToOriginal {
-		if len(original) >= minSweepLen {
+		if _, isAlias := aliasDummies[original]; !isAlias && len(original) >= minSweepLen {
 			sweeps = append(sweeps, sweep{original: original, masked: masked})
 		}
 	}
@@ -371,6 +371,146 @@ func shiftSpansAfter(spans [][2]int, end, delta int) {
 	}
 }
 
+// replacementFor returns the dummy for an entity and records it for reuse. Without
+// a mapping store it returns fallback, if set, so that repeats within one text
+// share a dummy. On failure it sets r.err.
+func (r *MaskingRequest) replacementFor(entity detectors.Entity, fallback string) string {
+	generate := func() string {
+		return r.service.generator.GenerateReplacement(entity.Label, entity.Text)
+	}
+	if r.session == nil {
+		if fallback != "" {
+			return fallback
+		}
+		return generate()
+	}
+
+	// Reuse a previously assigned dummy if we have one, so the same original
+	// PII maps to the same dummy across requests. Generate + persist on miss.
+	dummy, ok, err := r.session.dummy(r.ctx, entity.Text)
+	if err != nil {
+		r.err = err
+		return ""
+	}
+	if ok {
+		return dummy
+	}
+	dummy, err = r.service.mapping.AddMapping(r.ctx, entity.Text, generate(), entity.Label, entity.Confidence, generate)
+	if err != nil {
+		if r.ctx.Err() != nil {
+			r.err = r.ctx.Err()
+			return ""
+		}
+		// Never emit a reused token if storage failed: it could unmask to someone
+		// else's value. Only this request can restore an unrecorded fresh token.
+		dummy = freshMappingPlaceholder()
+	}
+	r.session.remember(entity.Text, dummy)
+	return dummy
+}
+
+// duplicateAliases returns one entity, positioned in text, for every whole-word
+// repeat of a source value that normalization absorbed. Occurrences overlapping
+// an entity, or a repeat of a longer value, are left to that replacement.
+func duplicateAliases(text string, entities, candidates []detectors.Entity, disabled map[string]struct{}) []detectors.Entity {
+	type value struct {
+		entity detectors.Entity
+		alias  bool
+	}
+	var values []value
+	seen := make(map[string]bool, len(entities))
+	covered := make([]bool, len(text))
+	cover := func(start, end int) {
+		for i := max(start, 0); i < min(end, len(text)); i++ {
+			covered[i] = true
+		}
+	}
+	for _, e := range entities {
+		cover(e.StartPos, e.EndPos)
+		if len(e.Text) >= minSweepLen && !seen[e.Text] {
+			values = append(values, value{entity: e})
+		}
+		seen[e.Text] = true
+	}
+	fullValues := len(values)
+	for _, e := range candidates {
+		if _, off := disabled[e.Label]; off {
+			continue
+		}
+		if len(e.Text) < minSweepLen || seen[e.Text] {
+			continue
+		}
+		seen[e.Text] = true
+		values = append(values, value{entity: e, alias: true})
+	}
+	if len(values) == fullValues {
+		return nil
+	}
+
+	// Longest first, like the duplicate sweep.
+	sort.SliceStable(values, func(i, j int) bool {
+		return len(values[i].entity.Text) > len(values[j].entity.Text)
+	})
+	var aliases []detectors.Entity
+	for _, v := range values {
+		e := v.entity
+		for pos := 0; pos < len(text); {
+			at := strings.Index(text[pos:], e.Text)
+			if at < 0 {
+				break
+			}
+			at += pos
+			end := at + len(e.Text)
+			if slices.Contains(covered[at:end], true) || (v.alias && !isWholeWord(text, at, end)) {
+				pos = at + 1
+				continue
+			}
+			cover(at, end)
+			if v.alias {
+				e.StartPos, e.EndPos = at, end
+				aliases = append(aliases, e)
+			}
+			pos = end
+		}
+	}
+	return aliases
+}
+
+// isWholeWord reports whether text[start:end] is not part of a longer word.
+func isWholeWord(text string, start, end int) bool {
+	// A combining mark after the value changes its last letter.
+	next, _ := utf8.DecodeRuneInString(text[end:])
+	if unicode.IsMark(next) {
+		return false
+	}
+	first, _ := utf8.DecodeRuneInString(text[start:])
+	joinsBefore := isSpacedWordRune(lastBaseRune(text[:start])) && isSpacedWordRune(first)
+	joinsAfter := isSpacedWordRune(lastBaseRune(text[:end])) && isSpacedWordRune(next)
+	return !joinsBefore && !joinsAfter
+}
+
+// lastBaseRune returns the last rune of s that is not a combining mark.
+func lastBaseRune(s string) rune {
+	r, _ := utf8.DecodeLastRuneInString(strings.TrimRightFunc(s, unicode.IsMark))
+	return r
+}
+
+// isSpacedWordRune reports whether r belongs to a word in a script that puts
+// spaces between words. Like isWordRune in the structured detector, it treats
+// Japanese, Chinese and Korean letters as boundaries, but it accepts letters of
+// every other spaced script, since names are not limited to Latin.
+func isSpacedWordRune(r rune) bool {
+	switch r {
+	case '_':
+		return true
+	case 'ー', 'ｰ', 'ﾞ', 'ﾟ': // kana marks that Unicode assigns to no single script
+		return false
+	}
+	return (unicode.IsLetter(r) || unicode.IsDigit(r)) &&
+		!unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul,
+			unicode.Thai, unicode.Lao, unicode.Khmer, unicode.Myanmar)
+}
+
 // filterDisabledEntities removes entities whose base label is in disabled
 // (those pass through unmasked). An empty exclusion set means "nothing is
 // disabled", so everything is masked — the fail-closed default.
@@ -389,13 +529,10 @@ func filterDisabledEntities(entities []detectors.Entity, disabled map[string]str
 }
 
 // GetAvailableEntityTypes returns the entity labels the configured detectors
-// can emit, excluding any profile's custom regexes.
+// can emit, excluding any profile's custom regexes. It returns an error rather
+// than a partial list when the model is enabled but unavailable.
 func (s *MaskingService) GetAvailableEntityTypes() ([]string, error) {
-	detector, err := s.detectorProvider.GetDetectorWith()
-	if err != nil {
-		return nil, err
-	}
-	return detector.EntityTypes(), nil
+	return s.detectorProvider.EntityTypes()
 }
 
 // RestorePII restores using the mappings captured while masking this request,

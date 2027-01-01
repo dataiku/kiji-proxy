@@ -91,6 +91,29 @@ func decodeJSON(t *testing.T, rec *httptest.ResponseRecorder, v interface{}) {
 
 // --- RateLimiter ---
 
+func TestClientIP(t *testing.T) {
+	cases := []struct {
+		remote string
+		want   string
+	}{
+		{remote: "1.2.3.4:1000", want: "1.2.3.4"},
+		{remote: "1.2.3.4:2000", want: "1.2.3.4"},
+		{remote: "[2001:db8::1]:443", want: "2001:db8::1"},
+		{remote: "[fe80::1%en0]:443", want: "fe80::1%en0"},
+		{remote: "1.2.3.4", want: "1.2.3.4"},
+		{remote: "", want: ""},
+	}
+	s := &Server{} // no trusted proxies: X-Forwarded-For must be ignored
+	for _, tc := range cases {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = tc.remote
+		req.Header.Set("X-Forwarded-For", "9.9.9.9")
+		if got := s.clientIP(req); got != tc.want {
+			t.Errorf("clientIP(%q) = %q, want %q", tc.remote, got, tc.want)
+		}
+	}
+}
+
 func TestRateLimiter_BurstThenBlocked(t *testing.T) {
 	rl := NewRateLimiter(1, 3) // ~1 token/sec refill, burst of 3
 	limiter := rl.GetLimiter("198.51.100.1")
@@ -360,6 +383,59 @@ func TestHandlePIICheck_RateLimitExceeded(t *testing.T) {
 	}
 }
 
+// TestHandlePIICheck_RateLimitIsPerClientIPNotConnection is the regression for
+// keying the limiter on RemoteAddr. That value is host:port, and the port is
+// the client's ephemeral source port, so a new connection used to get a fresh
+// burst. Exhausting 1.2.3.4:1000 must also block 1.2.3.4:2000. A different
+// address still has its own budget.
+func TestHandlePIICheck_RateLimitIsPerClientIPNotConnection(t *testing.T) {
+	s := newTestServer(t)
+	const burst = 3
+	s.rateLimiter = NewRateLimiter(rate.Every(time.Hour), burst)
+
+	send := func(addr string) int {
+		req := httptest.NewRequest(http.MethodPost, "/api/pii/check", strings.NewReader(`{"message":"hi"}`))
+		req.RemoteAddr = addr
+		rec := httptest.NewRecorder()
+		s.handlePIICheck(rec, req)
+		return rec.Code
+	}
+
+	for i := 0; i < burst; i++ {
+		if code := send("1.2.3.4:1000"); code != http.StatusOK {
+			t.Fatalf("request %d within the burst from :1000: status = %d, want 200", i, code)
+		}
+	}
+	if code := send("1.2.3.4:2000"); code != http.StatusTooManyRequests {
+		t.Errorf("status from a new source port of the same client = %d, want 429", code)
+	}
+	if code := send("5.6.7.8:1000"); code != http.StatusOK {
+		t.Errorf("status from a different client = %d, want 200", code)
+	}
+}
+
+// TestDashboardPreamble_RateLimitIsPerClientIPNotConnection covers the
+// dashboard call site, which keys the limiter in one expression rather than
+// the ip := r.RemoteAddr form used by the other handlers.
+func TestDashboardPreamble_RateLimitIsPerClientIPNotConnection(t *testing.T) {
+	s := &Server{rateLimiter: NewRateLimiter(rate.Every(time.Hour), 1)}
+
+	send := func(addr string) (int, bool) {
+		req := httptest.NewRequest(http.MethodGet, "/api/dashboard/summary", nil)
+		req.RemoteAddr = addr
+		rec := httptest.NewRecorder()
+		ok := s.dashboardPreamble(rec, req)
+		return rec.Code, ok
+	}
+
+	if code, ok := send("1.2.3.4:1000"); !ok || code != http.StatusOK {
+		t.Fatalf("first request: ok=%v code=%d, want allowed", ok, code)
+	}
+	if code, ok := send("1.2.3.4:2000"); ok || code != http.StatusTooManyRequests {
+		t.Errorf("new source port: ok=%v code=%d, want 429", ok, code)
+	}
+}
+
 // TestHandlePIICheck_ConcurrentRequestsFromDistinctIPs sends many requests at
 // once from goroutines using distinct source IPs (so rate limiting doesn't
 // interfere) — the table-driven-with-concurrency case the issue asks for. Run
@@ -472,6 +548,32 @@ func TestHandlePIIEntities_UnavailableModelReturnsEmptyLabels(t *testing.T) {
 	decodeJSON(t, rec, &body)
 	if len(body.Available) != 0 {
 		t.Fatalf("available: %v", body.Available)
+	}
+}
+
+// With the structured detector running, an unavailable model must behave as it
+// does without it: model labels can still be disabled, and the incomplete label
+// list is not offered (the UI's "Deselect all" would replace the saved
+// selection with just those labels).
+func TestPIIProfiles_UnavailableModelWithStructuredDetector(t *testing.T) {
+	s := newTestServer(t, func(cfg *config.Config) {
+		cfg.Detectors = []string{config.DetectorTypeONNX, config.DetectorTypeRegex, config.DetectorTypeStructured}
+	})
+	rec := httptest.NewRecorder()
+	s.handlePIIProfiles(rec, httptest.NewRequest(http.MethodPut, piiProfilesPath+"/"+s.handler.Profiles().DefaultID(), strings.NewReader(`{"name":"Default","confidence":0.25,"disabled_entities":["SURNAME"]}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status: %d body: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	s.handlePIIEntities(rec, httptest.NewRequest(http.MethodGet, "/api/pii/entities", nil))
+	var body struct {
+		Available []string `json:"available"`
+		Model     []string `json:"model"`
+	}
+	decodeJSON(t, rec, &body)
+	if len(body.Available) != 0 || body.Model != nil {
+		t.Fatalf("available: %v model: %v", body.Available, body.Model)
 	}
 }
 

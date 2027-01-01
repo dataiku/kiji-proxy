@@ -176,13 +176,22 @@ func (s *ProfileStore) AvailableEntities(id string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var model []string
-	if s.modelLabels != nil {
-		// A model error just leaves the regex names, matching how detection
-		// degrades to the regex detector when the model is unavailable.
-		model, _ = s.modelLabels()
+	// Without model labels this leaves the regex names, matching how detection
+	// degrades to the regex detector when the model is unavailable.
+	return mergeLabels(s.ModelLabels(), p.CustomRegexes), nil
+}
+
+// ModelLabels returns the labels available without any custom regex, or nil when
+// they can't be determined (e.g. the model is unavailable).
+func (s *ProfileStore) ModelLabels() []string {
+	if s.modelLabels == nil {
+		return nil
 	}
-	return mergeLabels(model, p.CustomRegexes), nil
+	labels, err := s.modelLabels()
+	if err != nil {
+		return nil
+	}
+	return labels
 }
 
 func (s *ProfileStore) idOrDefault(id string) string {
