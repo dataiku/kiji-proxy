@@ -28,6 +28,18 @@ const (
 	ProviderSubpathCodexResponses string = "/backend-api/codex/responses"
 )
 
+// outputItemMessage is the Responses item type for assistant text and the key
+// of that choice on a Chat Completions body.
+const outputItemMessage = "message"
+
+// jsonKeyRole and jsonKeyContent are the chat message fields. valueStop is the
+// finish_reason of a completed reply and the stop-sequence parameter name.
+const (
+	jsonKeyRole    = "role"
+	jsonKeyContent = "content"
+	valueStop      = "stop"
+)
+
 // reasoningModelFamilies lists OpenAI model family prefixes that require the
 // Responses API. A model matches if its name equals the prefix exactly or
 // starts with `<prefix>-` (e.g. "o1-mini", "gpt-5-2025-08-07"). Update this
@@ -110,8 +122,9 @@ func hasResponsesShape(data map[string]interface{}) bool {
 
 // convertChatToResponses rewrites a Chat-Completions payload as a Responses-API
 // payload. System/developer messages are merged into `instructions`; remaining
-// messages become `input`. `max_tokens` is renamed to `max_output_tokens`.
-// Parameters that the Responses API does not accept are dropped.
+// messages become `input`. `max_tokens` and `max_completion_tokens` are renamed
+// to `max_output_tokens`. Parameters that the Responses API does not accept are
+// dropped.
 func convertChatToResponses(data map[string]interface{}) map[string]interface{} {
 	out := make(map[string]interface{}, len(data))
 	for k, v := range data {
@@ -146,15 +159,22 @@ func convertChatToResponses(data map[string]interface{}) map[string]interface{} 
 		delete(out, "messages")
 	}
 
-	if mt, ok := data["max_tokens"]; ok {
+	// Reasoning models reject max_tokens and send max_completion_tokens. The
+	// Responses API accepts max_output_tokens for either field. An existing
+	// max_output_tokens wins; otherwise the first of these that is set is copied.
+	for _, key := range []string{"max_tokens", "max_completion_tokens"} {
+		mt, ok := data[key]
+		if !ok {
+			continue
+		}
 		if _, exists := out["max_output_tokens"]; !exists {
 			out["max_output_tokens"] = mt
 		}
-		delete(out, "max_tokens")
+		delete(out, key)
 	}
 
 	// Strip Chat-Completions-only fields the Responses API rejects.
-	for _, k := range []string{"frequency_penalty", "presence_penalty", "logit_bias", "logprobs", "top_logprobs", "n", "stop"} {
+	for _, k := range []string{"frequency_penalty", "presence_penalty", "logit_bias", "logprobs", "top_logprobs", "n", valueStop} {
 		delete(out, k)
 	}
 
@@ -175,8 +195,8 @@ func convertResponsesToChat(data map[string]interface{}) map[string]interface{} 
 
 	if instructions, ok := data["instructions"].(string); ok && instructions != "" {
 		messages = append(messages, map[string]interface{}{
-			"role":    "system",
-			"content": instructions,
+			jsonKeyRole:    "system",
+			jsonKeyContent: instructions,
 		})
 	}
 	delete(out, "instructions")
@@ -184,8 +204,8 @@ func convertResponsesToChat(data map[string]interface{}) map[string]interface{} 
 	switch input := data["input"].(type) {
 	case string:
 		messages = append(messages, map[string]interface{}{
-			"role":    "user",
-			"content": input,
+			jsonKeyRole:    "user",
+			jsonKeyContent: input,
 		})
 	case []interface{}:
 		messages = append(messages, input...)
@@ -260,6 +280,184 @@ func isResponsesAPIResponse(data map[string]interface{}) bool {
 		return true
 	}
 	return false
+}
+
+// MaybeConvertOpenAIResponse rewrites a response so it matches the path the
+// client called. Reasoning models on /v1/chat/completions are sent upstream as
+// /v1/responses, and non-reasoning models on /v1/responses are sent upstream as
+// chat completions; the upstream body is the other shape. PII restoration has
+// already run, so text copied into the client shape is the restored text.
+// Other paths, and bodies that already match the client path, are left as they
+// are. Reasoning items are not copied into choices.
+func MaybeConvertOpenAIResponse(data map[string]interface{}, clientPath string) {
+	switch clientPath {
+	case ProviderSubpathOpenAI:
+		if isResponsesAPIResponse(data) {
+			convertResponsesBodyToChat(data)
+		}
+	case ProviderSubpathOpenAIResp:
+		if _, ok := data["choices"]; ok {
+			convertChatBodyToResponses(data)
+		}
+	}
+}
+
+// convertResponsesBodyToChat turns a Responses body into one Chat Completions
+// choice. Text comes from output items of type message; if there is none, from
+// output_text. status completed becomes finish_reason stop, and incomplete
+// becomes length.
+func convertResponsesBodyToChat(data map[string]interface{}) {
+	text, ok := responsesMessageText(data)
+	if !ok {
+		if outputText, isString := data["output_text"].(string); isString {
+			text = outputText
+		}
+	}
+
+	choice := map[string]interface{}{
+		"index": 0,
+		outputItemMessage: map[string]interface{}{
+			jsonKeyRole:    "assistant",
+			jsonKeyContent: text,
+		},
+	}
+	switch status, _ := data["status"].(string); status {
+	case "completed":
+		choice["finish_reason"] = valueStop
+		delete(data, "status")
+	case "incomplete":
+		choice["finish_reason"] = "length"
+		delete(data, "status")
+	}
+
+	data["choices"] = []interface{}{choice}
+	data["object"] = "chat.completion"
+	delete(data, "output")
+	delete(data, "output_text")
+	renameUsageKeys(data, "input_tokens", "prompt_tokens", "output_tokens", "completion_tokens")
+}
+
+// responsesMessageText concatenates text from output items of type message.
+// Reasoning and other item types are skipped. ok is false when no message item
+// contributed text, so the caller can fall back to output_text.
+func responsesMessageText(data map[string]interface{}) (string, bool) {
+	output, ok := data["output"].([]interface{})
+	if !ok {
+		return "", false
+	}
+	var b strings.Builder
+	found := false
+	for _, item := range output {
+		itemMap, ok := item.(map[string]interface{})
+		if !ok || itemMap["type"] != outputItemMessage {
+			continue
+		}
+		switch content := itemMap["content"].(type) {
+		case string:
+			b.WriteString(content)
+			found = true
+		case []interface{}:
+			for _, part := range content {
+				partMap, ok := part.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				text, ok := partMap[contentTypeText].(string)
+				if !ok {
+					continue
+				}
+				b.WriteString(text)
+				found = true
+			}
+		}
+	}
+	return b.String(), found
+}
+
+// convertChatBodyToResponses turns the first chat choice into a Responses
+// message item plus output_text. finish_reason stop becomes status completed,
+// and length becomes incomplete.
+func convertChatBodyToResponses(data map[string]interface{}) {
+	text := ""
+	finish := ""
+	if choices, ok := data["choices"].([]interface{}); ok && len(choices) > 0 {
+		if choice, ok := choices[0].(map[string]interface{}); ok {
+			if message, ok := choice[outputItemMessage].(map[string]interface{}); ok {
+				if content, ok := chatContentText(message["content"]); ok {
+					text = content
+				}
+			}
+			finish, _ = choice["finish_reason"].(string)
+		}
+	}
+
+	data["output"] = []interface{}{
+		map[string]interface{}{
+			"type":      outputItemMessage,
+			jsonKeyRole: "assistant",
+			jsonKeyContent: []interface{}{
+				map[string]interface{}{
+					"type":          "output_text",
+					contentTypeText: text,
+				},
+			},
+		},
+	}
+	data["output_text"] = text
+	switch finish {
+	case valueStop:
+		data["status"] = "completed"
+	case "length":
+		data["status"] = "incomplete"
+	}
+	data["object"] = "response"
+	delete(data, "choices")
+	renameUsageKeys(data, "prompt_tokens", "input_tokens", "completion_tokens", "output_tokens")
+}
+
+// chatContentText returns the text of a Chat Completions message content,
+// which is either a string or an array of typed parts.
+func chatContentText(content interface{}) (string, bool) {
+	switch c := content.(type) {
+	case string:
+		return c, true
+	case []interface{}:
+		var b strings.Builder
+		found := false
+		for _, part := range c {
+			partMap, ok := part.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			text, ok := partMap[contentTypeText].(string)
+			if !ok {
+				continue
+			}
+			b.WriteString(text)
+			found = true
+		}
+		return b.String(), found
+	default:
+		return "", false
+	}
+}
+
+func renameUsageKeys(data map[string]interface{}, pairs ...string) {
+	usage, ok := data["usage"].(map[string]interface{})
+	if !ok {
+		return
+	}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		from, to := pairs[i], pairs[i+1]
+		value, exists := usage[from]
+		if !exists {
+			continue
+		}
+		if _, already := usage[to]; !already {
+			usage[to] = value
+		}
+		delete(usage, from)
+	}
 }
 
 func (p *OpenAIProvider) ExtractRequestText(data map[string]interface{}) (string, error) {

@@ -32,9 +32,11 @@ func NewResponseProcessor(piiDetector *pii.Detector, logging LoggingConfig) *Res
 	}
 }
 
-// ProcessResponse modifies the response body to append interception notice and restore original PII
-// maskedToOriginal is passed per-request to avoid race conditions with concurrent requests
-func (rp *ResponseProcessor) ProcessResponse(body []byte, contentType string, maskedToOriginal map[string]string, provider *providers.Provider) []byte {
+// ProcessResponse modifies the response body to append interception notice and restore original PII.
+// maskedToOriginal is passed per-request to avoid race conditions with concurrent requests.
+// clientPath is the path the caller used (before any upstream rewrite) so an OpenAI body can be
+// returned in that caller's shape.
+func (rp *ResponseProcessor) ProcessResponse(body []byte, contentType string, maskedToOriginal map[string]string, provider *providers.Provider, clientPath string) []byte {
 	// Only modify JSON responses (typical for most LLM providers)
 	if !strings.Contains(contentType, "application/json") {
 		return body
@@ -55,6 +57,12 @@ func (rp *ResponseProcessor) ProcessResponse(body []byte, contentType string, ma
 	err := (*provider).RestoreMaskedResponse(data, maskedToOriginal, interceptionNotice, rp.RestorePII, rp.logging.GetLogResponses, rp.logging.GetLogVerbose, rp.logging.GetAddProxyNotice)
 	if err != nil {
 		log.Printf("Failed to restore masked content: %v", err)
+	}
+
+	// OpenAI rewrites the request path for reasoning and non-reasoning models.
+	// Put the restored body back in the shape of the path the client called.
+	if _, ok := (*provider).(*providers.OpenAIProvider); ok {
+		providers.MaybeConvertOpenAIResponse(data, clientPath)
 	}
 
 	// Add proxy metadata

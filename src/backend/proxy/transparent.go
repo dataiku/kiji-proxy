@@ -218,7 +218,7 @@ func (tp *TransparentProxy) interceptHTTP(w http.ResponseWriter, r *http.Request
 
 	// Process response through shared handler pipeline (PII restoration, logging)
 	restoreStart := time.Now()
-	modifiedBody := tp.handler.ProcessResponseBody(ctx, respBody, resp.Header.Get("Content-Type"), processed.MaskedToOriginal, processed.TransactionID, provider)
+	modifiedBody := tp.handler.ProcessResponseBody(ctx, respBody, resp.Header.Get("Content-Type"), processed.MaskedToOriginal, processed.TransactionID, provider, r.URL.Path)
 	responseRestoreTime := time.Since(restoreStart)
 
 	// Copy response headers
@@ -551,7 +551,7 @@ func (tp *TransparentProxy) interceptHTTPOverTLS(conn net.Conn, r *http.Request,
 
 	// Process response through shared handler pipeline (PII restoration, logging)
 	restoreStart := time.Now()
-	modifiedBody := tp.handler.ProcessResponseBody(ctx, respBody, resp.Header.Get("Content-Type"), processed.MaskedToOriginal, processed.TransactionID, provider)
+	modifiedBody := tp.handler.ProcessResponseBody(ctx, respBody, resp.Header.Get("Content-Type"), processed.MaskedToOriginal, processed.TransactionID, provider, r.URL.Path)
 	responseRestoreTime := time.Since(restoreStart)
 
 	// Create new response with modified body. The proto is pinned to HTTP/1.1

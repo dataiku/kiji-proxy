@@ -115,7 +115,7 @@ func TestProcessResponse_NonJSONContentType_PassesThroughUnchanged(t *testing.T)
 	// altered (masked value replaced) or rejected; either way it wouldn't come
 	// back byte-for-byte identical.
 	body := []byte("plain text response addressed to Kofi Thomas, not JSON at all")
-	got := rp.ProcessResponse(body, "text/plain; charset=utf-8", map[string]string{"Kofi Thomas": "Alice Martin"}, &provider)
+	got := rp.ProcessResponse(body, "text/plain; charset=utf-8", map[string]string{"Kofi Thomas": "Alice Martin"}, &provider, "")
 
 	if string(got) != string(body) {
 		t.Errorf("ProcessResponse changed a non-JSON body: got %q, want unchanged %q", got, body)
@@ -127,7 +127,7 @@ func TestProcessResponse_MalformedJSON_ReturnsOriginalBodyUnchanged(t *testing.T
 	provider := newTestOpenAIProvider()
 
 	body := []byte(`{"choices": [ this is not valid json`)
-	got := rp.ProcessResponse(body, "application/json", map[string]string{}, &provider)
+	got := rp.ProcessResponse(body, "application/json", map[string]string{}, &provider, "")
 
 	if string(got) != string(body) {
 		t.Errorf("expected malformed JSON to pass through unchanged, got %q, want %q", got, body)
@@ -153,7 +153,7 @@ func TestProcessResponse_RestoresPIIAndStampsMetadata(t *testing.T) {
 
 	// "application/json; charset=utf-8" must still match the substring-based
 	// content-type gate in ProcessResponse.
-	got := rp.ProcessResponse(body, "application/json; charset=utf-8", maskedToOriginal, &provider)
+	got := rp.ProcessResponse(body, "application/json; charset=utf-8", maskedToOriginal, &provider, "")
 
 	out, content := decodeFirstChoiceContent(t, got)
 	if content != "Hello Alice Martin, I'll reply to alice.martin@example.org." {
@@ -204,7 +204,7 @@ func TestProcessResponse_MappingMissLeavesTextUntouched(t *testing.T) {
 	// The name is mapped; the email dummy has no entry.
 	maskedToOriginal := map[string]string{"Kofi Thomas": "Alice Martin"}
 
-	got := rp.ProcessResponse(body, "application/json", maskedToOriginal, &provider)
+	got := rp.ProcessResponse(body, "application/json", maskedToOriginal, &provider, "")
 
 	_, content := decodeFirstChoiceContent(t, got)
 	if want := "Thanks Alice Martin, I emailed yuki.anderson@test.com."; content != want {
@@ -229,7 +229,7 @@ func TestProcessResponse_ProviderErrorStillStampsMetadata(t *testing.T) {
 	provider := newTestOpenAIProvider()
 
 	body := []byte(`{"unexpected_shape": true}`)
-	got := rp.ProcessResponse(body, "application/json", nil, &provider)
+	got := rp.ProcessResponse(body, "application/json", nil, &provider, "")
 
 	var out map[string]interface{}
 	if err := json.Unmarshal(got, &out); err != nil {
@@ -254,7 +254,7 @@ func TestProcessResponse_AddProxyNoticeIsWiredToProvider(t *testing.T) {
 	provider := newTestOpenAIProvider()
 
 	body := []byte(`{"choices":[{"message":{"content":"plain content"}}]}`)
-	got := rp.ProcessResponse(body, "application/json", map[string]string{}, &provider)
+	got := rp.ProcessResponse(body, "application/json", map[string]string{}, &provider, "")
 
 	_, content := decodeFirstChoiceContent(t, got)
 	if want := "plain content\n\n[This response was intercepted and processed by Kiji Privacy Proxy service]"; content != want {
@@ -272,6 +272,98 @@ func TestProcessResponse_AddProxyNoticeIsWiredToProvider(t *testing.T) {
 // (see above), so this package can't substitute a misbehaving fake to force
 // that branch either. It is exercised here only implicitly, by the fact that
 // every other test's realistic response bodies all marshal successfully.
+
+// A reasoning-model chat completion is sent upstream as a Responses request.
+// The body that comes back must be a Chat Completions body for that client:
+// restored message text in choices, usage renamed, and the Responses fields
+// removed. The same Responses body left on /v1/responses must not gain choices.
+func TestProcessResponse_ChatClientGetsChoices(t *testing.T) {
+	rp := NewResponseProcessor(nil, stubLoggingConfig{addProxyNotice: false})
+	provider := newTestOpenAIProvider()
+
+	body := []byte(`{
+		"object": "response",
+		"status": "completed",
+		"output_text": "Hello Kofi Thomas",
+		"output": [
+			{"type": "reasoning", "content": [{"type": "reasoning_text", "text": "thinking about Kofi Thomas"}]},
+			{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Hello Kofi Thomas"}]}
+		],
+		"usage": {"input_tokens": 3, "output_tokens": 5}
+	}`)
+	maskedToOriginal := map[string]string{"Kofi Thomas": "Alice Martin"}
+
+	t.Run("chat path", func(t *testing.T) {
+		got := rp.ProcessResponse(body, "application/json", maskedToOriginal, &provider, "/v1/chat/completions")
+		out, content := decodeFirstChoiceContent(t, got)
+		if content != "Hello Alice Martin" {
+			t.Errorf("content = %q, want restored message text without the reasoning item", content)
+		}
+		if out["object"] != "chat.completion" {
+			t.Errorf("object = %v, want chat.completion", out["object"])
+		}
+		if _, ok := out["output"]; ok {
+			t.Error("output should be removed")
+		}
+		if _, ok := out["output_text"]; ok {
+			t.Error("output_text should be removed")
+		}
+		usage, _ := out["usage"].(map[string]interface{})
+		if usage["prompt_tokens"] != float64(3) {
+			t.Errorf("prompt_tokens = %v, want 3", usage["prompt_tokens"])
+		}
+		choices := out["choices"].([]interface{})
+		choice := choices[0].(map[string]interface{})
+		if choice["finish_reason"] != "stop" {
+			t.Errorf("finish_reason = %v, want stop", choice["finish_reason"])
+		}
+	})
+
+	t.Run("responses path keeps the responses body", func(t *testing.T) {
+		got := rp.ProcessResponse(body, "application/json", maskedToOriginal, &provider, "/v1/responses")
+		var out map[string]interface{}
+		if err := json.Unmarshal(got, &out); err != nil {
+			t.Fatalf("ProcessResponse produced invalid JSON: %v", err)
+		}
+		if _, ok := out["choices"]; ok {
+			t.Errorf("responses path should not gain choices, got %#v", out["choices"])
+		}
+	})
+}
+
+// A non-reasoning model rewritten from /v1/responses onto chat completions
+// comes back as a Chat Completions body. The client that called /v1/responses
+// needs output and output_text, not choices.
+func TestProcessResponse_ResponsesClientGetsOutput(t *testing.T) {
+	rp := NewResponseProcessor(nil, stubLoggingConfig{addProxyNotice: false})
+	provider := newTestOpenAIProvider()
+
+	body := []byte(`{
+		"object": "chat.completion",
+		"choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "Hello Kofi Thomas"}}],
+		"usage": {"prompt_tokens": 3, "completion_tokens": 5}
+	}`)
+	got := rp.ProcessResponse(body, "application/json", map[string]string{"Kofi Thomas": "Alice Martin"}, &provider, "/v1/responses")
+
+	var out map[string]interface{}
+	if err := json.Unmarshal(got, &out); err != nil {
+		t.Fatalf("ProcessResponse produced invalid JSON: %v", err)
+	}
+	if _, ok := out["choices"]; ok {
+		t.Fatalf("choices should be removed, got %#v", out["choices"])
+	}
+	if out["output_text"] != "Hello Alice Martin" {
+		t.Errorf("output_text = %v, want restored text", out["output_text"])
+	}
+	output, _ := out["output"].([]interface{})
+	if len(output) != 1 {
+		t.Fatalf("output = %#v, want one message item", out["output"])
+	}
+	item, _ := output[0].(map[string]interface{})
+	if item["type"] != "message" {
+		t.Errorf("output[0].type = %v, want message", item["type"])
+	}
+}
 
 // jsonEqual compares two JSON strings for structural equality (whitespace/key
 // order shouldn't matter — original_response is re-encoded raw bytes, not a
