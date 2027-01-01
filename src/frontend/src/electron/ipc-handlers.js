@@ -2,6 +2,7 @@ const { app, ipcMain, shell } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const { normalizeLanguage } = require("./menu-i18n");
+const { TRANSPARENT_PROXY_DEFAULT } = require("./backend-launch-env");
 
 // Valid provider types accepted by the Go backend.
 // Keep in sync with src/backend/main.go loadApplicationConfig().
@@ -519,7 +520,7 @@ const registerIpcHandlers = ({
     "get-transparent-proxy-enabled",
     "set-transparent-proxy-enabled",
     {
-      defaultValue: false,
+      defaultValue: TRANSPARENT_PROXY_DEFAULT,
       coerce: (v) => !!v,
       onChange: (enabled) =>
         notifyBackendBestEffort("/api/proxy/transparent/toggle", { enabled }),

@@ -12,6 +12,7 @@ const path = require("path");
 const fs = require("fs");
 const { spawn, execFile } = require("child_process");
 const { registerIpcHandlers } = require("./ipc-handlers");
+const { transparentProxyEnv } = require("./backend-launch-env");
 const { setMenuLanguage, mt } = require("./menu-i18n");
 const isDev = process.env.NODE_ENV === "development";
 // Load the UI from the webpack dev server (HMR) instead of the Go backend.
@@ -73,6 +74,17 @@ const isTelemetryEnabled = () => {
   } catch (error) {
     console.error("[Telemetry] Failed to read telemetry preference:", error);
     return false;
+  }
+};
+
+// Stored Transparent Proxy toggle, as the env value the Go backend reads at
+// startup. If the config cannot be read, it is the default the toggle shows.
+const desktopTransparentProxyEnv = () => {
+  try {
+    return transparentProxyEnv(readConfig());
+  } catch (error) {
+    console.error("[TransparentProxy] Failed to read preference:", error);
+    return transparentProxyEnv();
   }
 };
 
@@ -315,6 +327,13 @@ const launchGoBinary = () => {
   // Sentry when the user consented. Set explicitly (true/false) rather than
   // inheriting any stray value from process.env.
   env.KIJI_TELEMETRY_ENABLED = isTelemetryEnabled() ? "true" : "false";
+
+  // Always pass the stored choice. It used to be sent only when the switch
+  // moved, so a stored "off" was ignored on the next launch.
+  // This is not TRANSPARENT_PROXY_ENABLED: that variable skips creating the
+  // proxy, which would leave the live toggle and the CA download with nothing
+  // to turn on.
+  env.KIJI_DESKTOP_TRANSPARENT_PROXY = desktopTransparentProxyEnv();
 
   // Bind loopback only. With the Go default (all interfaces) the bind succeeds
   // even when another process already holds 127.0.0.1:<port>, and requests then
