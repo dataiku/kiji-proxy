@@ -19,7 +19,6 @@ import (
 // detectors combined into a single CompositeDetector, so callers stay unaware of
 // how many detectors are running.
 type ModelManager struct {
-	pinned          bool
 	mu              sync.RWMutex
 	currentDetector pii.Detector
 	// extraDetectors are non-ONNX detectors (e.g. regex) supplied at construction.
@@ -28,7 +27,10 @@ type ModelManager struct {
 	// onnxEnabled controls whether the ONNX detector participates in detection.
 	// When false, only the extra detectors are used (the model may still be loaded
 	// so the health/reload endpoints keep working).
-	onnxEnabled               bool
+	onnxEnabled bool
+	// embedded marks the manager of the model packaged in the binary. See
+	// NewEmbeddedModelManager.
+	embedded                  bool
 	modelDirectory            string
 	isHealthy                 bool
 	lastError                 error
@@ -53,14 +55,25 @@ type ModelConfig struct {
 // detection; extraDetectors are static non-ONNX detectors (e.g. regex) that run
 // alongside it and survive model hot-reloads.
 func NewModelManager(directory string, onnxEnabled bool, extraDetectors ...pii.Detector) (*ModelManager, error) {
-	return newManager(directory, onnxEnabled, false, extraDetectors...)
+	return newModelManager(directory, onnxEnabled, false, extraDetectors...)
 }
 
-func newManager(directory string, onnxEnabled, pinned bool, extraDetectors ...pii.Detector) (*ModelManager, error) {
+// NewEmbeddedModelManager manages the model packaged in the binary. Its extra
+// detectors are always present, and they keep answering when the model is down,
+// so a lost model would silently reduce detection to those. It therefore differs
+// from NewModelManager:
+//   - It returns an error when the packaged model cannot be loaded.
+//   - A failed reload keeps the running model.
+//   - Inputs are padded to their own length unless ONNX_DYNAMIC_PADDING is set.
+func NewEmbeddedModelManager(directory string, extraDetectors ...pii.Detector) (*ModelManager, error) {
+	return newModelManager(directory, true, true, extraDetectors...)
+}
+
+func newModelManager(directory string, onnxEnabled, embedded bool, extraDetectors ...pii.Detector) (*ModelManager, error) {
 	mm := &ModelManager{
-		pinned:                    pinned,
 		modelDirectory:            directory,
 		onnxEnabled:               onnxEnabled,
+		embedded:                  embedded,
 		extraDetectors:            extraDetectors,
 		isHealthy:                 false,
 		entityConfidenceThreshold: 0.25,
@@ -74,7 +87,7 @@ func newManager(directory string, onnxEnabled, pinned bool, extraDetectors ...pi
 
 	// Perform initial load - don't fail if model can't load, just mark as unhealthy
 	if err := mm.ReloadModel(directory); err != nil {
-		if pinned {
+		if embedded {
 			return nil, errors.Join(err, mm.Close())
 		}
 		log.Printf("[ModelManager] Warning: Failed to load initial model: %v", err)
@@ -145,22 +158,26 @@ func (mm *ModelManager) EntityTypes() ([]string, error) {
 	return pii.NewCompositeDetector(active...).EntityTypes(), nil
 }
 
+// recordLoadFailure marks the model unhealthy after a failed load. A running
+// embedded model is left as it is, and the caller reports the error.
+func (mm *ModelManager) recordLoadFailure(err error) {
+	mm.mu.Lock()
+	defer mm.mu.Unlock()
+	if mm.embedded && mm.currentDetector != nil {
+		return
+	}
+	mm.isHealthy = false
+	mm.lastError = err
+}
+
 // ReloadModel reloads the model from the specified directory with validation
 func (mm *ModelManager) ReloadModel(newDirectory string) error {
 	log.Printf("[ModelManager] Reloading model from directory: %s", newDirectory)
 
-	if mm.pinned {
-		if err := verifyMDeBERTa(newDirectory); err != nil {
-			return err
-		}
-	}
 	// Step 1: Validate directory structure
 	config, err := mm.validateDirectory(newDirectory)
 	if err != nil {
-		mm.mu.Lock()
-		mm.isHealthy = false
-		mm.lastError = err
-		mm.mu.Unlock()
+		mm.recordLoadFailure(err)
 		log.Printf("[ModelManager] Directory validation failed: %v", err)
 		return fmt.Errorf("validation failed: %w", err)
 	}
@@ -172,17 +189,15 @@ func (mm *ModelManager) ReloadModel(newDirectory string) error {
 		config.TokenizerPath,
 	)
 	if err != nil {
-		mm.mu.Lock()
-		mm.isHealthy = false
-		mm.lastError = err
-		mm.mu.Unlock()
+		mm.recordLoadFailure(err)
 		log.Printf("[ModelManager] Failed to load model: %v", err)
 		return fmt.Errorf("failed to load model: %w", err)
 	}
 
-	if mm.pinned {
+	if mm.embedded {
 		newDetector.EnableDynamicPaddingByDefault()
 	}
+
 	// Step 3: Run validation inference to ensure model works
 	log.Printf("[ModelManager] Running validation inference")
 	testInput := pii.DetectorInput{Text: "Test with John Smith"}
@@ -193,10 +208,7 @@ func (mm *ModelManager) ReloadModel(newDirectory string) error {
 			log.Printf("[ModelManager] Warning: failed to close failed detector: %v", closeErr)
 		}
 
-		mm.mu.Lock()
-		mm.isHealthy = false
-		mm.lastError = err
-		mm.mu.Unlock()
+		mm.recordLoadFailure(err)
 		log.Printf("[ModelManager] Model validation inference failed: %v", err)
 		return fmt.Errorf("model validation failed: %w", err)
 	}
@@ -205,9 +217,6 @@ func (mm *ModelManager) ReloadModel(newDirectory string) error {
 	// outside the swap lock, sourced from the directory actually being loaded so a
 	// reload to a different directory is reflected in GetInfo/GetModelIdentity.
 	signature, hash := readModelIdentity(newDirectory)
-	if mm.pinned {
-		signature, hash = "kiji-mdeberta-v3-base-pii-v6.15-a", "4d31f3e"
-	}
 
 	// Step 4: Apply stored confidence threshold and swap detectors atomically
 	mm.mu.Lock()

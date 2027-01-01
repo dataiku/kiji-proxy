@@ -50,6 +50,9 @@ if [ -d "src/frontend/resources/pii_onnx_model" ]; then
     echo "✅ Removed old pii_onnx_model directory"
 fi
 
+# Keep model.onnx: it is the parity-checked production model the app loads.
+echo "✅ Keeping unquantized model.onnx for packaging"
+
 echo ""
 echo "📦 Step 1: Setting up Python environment and dependencies..."
 echo "-----------------------------------------------------------"
@@ -72,10 +75,6 @@ else
     # Install onnxruntime if not already installed
     echo "Installing Python dependencies with uv..."
     uv pip install onnxruntime==1.24.2
-fi
-
-if [ -z "${KIJI_MODEL_SNAPSHOT:-}" ]; then
-    uv pip install huggingface_hub==0.36.2
 fi
 
 echo ""
@@ -164,16 +163,27 @@ echo "---------------------------------------"
 cd "$PROJECT_ROOT"
 
 echo ""
+echo "📦 Step 6: Verifying model files..."
+echo "-----------------------------------"
+
+if ! ./src/scripts/verify_model.sh; then
+    echo "Pulling Git LFS files and checking again..."
+    git lfs pull --include="model/quantized/*"
+    ./src/scripts/verify_model.sh
+fi
+
+echo ""
 echo "📦 Step 7-8: Building embedded Go binary (UI + model)..."
 echo "--------------------------------------------------------"
 
 # Single source of truth for the embedded backend binary: `make build-go-embed`
-# builds the frontend, stages src/frontend/dist + the verified mDeBERTa export into
+# builds the frontend, stages src/frontend/dist + model/quantized into
 # src/backend/ for //go:embed (Go embed can't use ../ paths), compiles with
 # `-tags embed`, and copies the binary into src/frontend/resources/. The same
 # target backs `npm run electron:pack`, so the DMG/CI build and local packing
 # can never diverge on the embed step (the root cause of the white-screen bug).
 #
+# It checks the model again before staging, so an LFS pointer never gets embedded.
 make build-go-embed
 
 if [ $? -ne 0 ]; then
@@ -227,7 +237,8 @@ else
     echo "⚠️  ONNX library not found at build/libonnxruntime.1.24.2.dylib"
 fi
 
-# Discard stale copies from previous builds. The binary embeds the only model.
+# The Go binary carries the model. Remove the second copy that earlier builds left
+# in resources, which would otherwise be packaged too.
 rm -rf src/frontend/resources/model/quantized src/frontend/resources/quantized
 
 # Final cleanup: Remove any pii_onnx_model directories that shouldn't be there

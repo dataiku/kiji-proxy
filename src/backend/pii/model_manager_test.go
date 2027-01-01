@@ -148,6 +148,40 @@ func disableLabel(t *testing.T, mm *ModelManager, label string) error {
 	return err
 }
 
+// TestEmbeddedModelManager checks that a packaged build never drops to its extra
+// detectors alone. They keep answering without the model, so nothing else would
+// show that names and addresses are no longer masked.
+func TestEmbeddedModelManager(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "no-such-model")
+
+	t.Run("unloadable model is an error", func(t *testing.T) {
+		if _, err := NewEmbeddedModelManager(missing, detectors.NewStructuredDetector()); err == nil {
+			t.Fatal("expected an error for a missing model")
+		}
+	})
+
+	t.Run("failed reload keeps the running model", func(t *testing.T) {
+		mm := &ModelManager{
+			embedded:        true,
+			onnxEnabled:     true,
+			isHealthy:       true,
+			currentDetector: &labelDetector{labels: []string{"SURNAME"}},
+			extraDetectors:  []detectors.Detector{detectors.NewStructuredDetector()},
+		}
+		if err := mm.ReloadModel(missing); err == nil {
+			t.Fatal("expected reload to fail")
+		}
+		if !mm.IsHealthy() {
+			t.Error("model marked unhealthy after a failed reload")
+		}
+		got, err := mm.EntityTypes()
+		want := []string{"CREDITCARDNUMBER", "EMAIL", "IBAN", "SURNAME"}
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("EntityTypes() = %v, %v; want %v", got, err, want)
+		}
+	})
+}
+
 // TestDisabledEntityValidation_ModelState checks that labels are validated
 // strictly only when the label list is complete: a model that is enabled but
 // down must not get its labels rejected just because another detector runs.
