@@ -174,7 +174,8 @@ func (s *Server) servePIIProfiles(w http.ResponseWriter, r *http.Request, store 
 
 // handlePIIEntities handles GET /api/pii/entities?profile={id}. It returns the
 // entity types selectable for that profile (default profile when omitted): the
-// model's labels plus the profile's own custom regex names.
+// model's labels plus the profile's own custom regex names. "model" holds just the
+// former, or null when the model is unavailable.
 func (s *Server) handlePIIEntities(w http.ResponseWriter, r *http.Request) {
 	s.servePIIEntities(w, r, s.handler.Profiles())
 }
@@ -201,7 +202,7 @@ func (s *Server) servePIIEntities(w http.ResponseWriter, r *http.Request, store 
 		writeProfileError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{"available": available})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"available": available, "model": store.ModelLabels()})
 }
 
 // writeProfileError maps ProfileStore errors to HTTP status codes.

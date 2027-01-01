@@ -1,4 +1,5 @@
 import { createProfileSaveQueue, type ProfilePatch } from "./profileSaveQueue";
+import { disabledAfterPatternChange } from "./disabledEntities";
 import MappingExpirationControl from "./MappingExpirationControl";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslation } from "react-i18next";
@@ -80,6 +81,8 @@ export default function PIISection({ onProfilesChanged }: PIISectionProps) {
 
   // Entity types selectable for this profile (model labels + its regex names).
   const [availableEntities, setAvailableEntities] = useState<string[]>([]);
+  // The built-in ones among them, or null when the model is unavailable.
+  const [modelLabels, setModelLabels] = useState<string[] | null>(null);
 
   // Custom regex rows are edited locally (including incomplete ones) and only
   // complete rows are persisted.
@@ -111,6 +114,7 @@ export default function PIISection({ onProfilesChanged }: PIISectionProps) {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       setAvailableEntities(data.available ?? []);
+      setModelLabels(data.model ?? null);
     } catch (error) {
       console.error("Error loading entities:", error);
     }
@@ -295,12 +299,11 @@ export default function PIISection({ onProfilesChanged }: PIISectionProps) {
       .map((r) => ({ name: r.name.trim(), pattern: r.pattern.trim() }))
       .filter((r) => r.name && r.pattern);
 
-    // A removed or renamed regex can no longer be detected, so drop it from
-    // the disabled list too (the backend rejects labels it can't produce).
-    const oldNames = new Set(current.custom_regexes.map((r) => r.name));
-    const newNames = new Set(complete.map((r) => r.name));
-    const disabled = current.disabled_entities.filter(
-      (label) => !oldNames.has(label) || newNames.has(label)
+    const disabled = disabledAfterPatternChange(
+      current.disabled_entities,
+      current.custom_regexes.map((r) => r.name),
+      complete.map((r) => r.name),
+      modelLabels
     );
 
     setRegexError(null);

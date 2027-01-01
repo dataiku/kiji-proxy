@@ -379,7 +379,8 @@ curl -X DELETE http://localhost:8080/api/pii/profiles/healthcare
 # Make a profile the default (used when a request names no profile)
 curl -X POST http://localhost:8080/api/pii/profiles/healthcare/default
 
-# Entity types selectable for a profile (model types + the profile's regex names)
+# Entity types selectable for a profile (model types + the profile's regex names).
+# "model" lists only the model types, or null when the model is unavailable.
 curl "http://localhost:8080/api/pii/entities?profile=healthcare"
 
 # Check text for PII with a specific profile (omit "profile" for the default)
