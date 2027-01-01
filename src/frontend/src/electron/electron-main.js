@@ -78,14 +78,13 @@ const isTelemetryEnabled = () => {
 };
 
 // Stored Transparent Proxy toggle, as the env value the Go backend reads at
-// startup. Fails closed (off) if the config cannot be read. See
-// backend-launch-env.js for which stored values count as on.
+// startup. If the config cannot be read, it is the default the toggle shows.
 const desktopTransparentProxyEnv = () => {
   try {
     return transparentProxyEnv(readConfig());
   } catch (error) {
     console.error("[TransparentProxy] Failed to read preference:", error);
-    return "false";
+    return transparentProxyEnv();
   }
 };
 
@@ -329,9 +328,8 @@ const launchGoBinary = () => {
   // inheriting any stray value from process.env.
   env.KIJI_TELEMETRY_ENABLED = isTelemetryEnabled() ? "true" : "false";
 
-  // The settings toggle defaults to off, but the Go process used to start
-  // from its own default (interception and the system proxy on) because this
-  // value was sent only when the switch moved. Always pass the stored choice.
+  // Always pass the stored choice. It used to be sent only when the switch
+  // moved, so a stored "off" was ignored on the next launch.
   // This is not TRANSPARENT_PROXY_ENABLED: that variable skips creating the
   // proxy, which would leave the live toggle and the CA download with nothing
   // to turn on.

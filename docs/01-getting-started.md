@@ -145,7 +145,7 @@ See [Advanced Topics: Transparent Proxy](05-advanced-topics.md#transparent-proxy
 
 **Automatic Proxy Configuration (PAC) - macOS:**
 
-While Kiji runs, it configures your system to route the AI providers' domains, such as `api.openai.com`, through the proxy. Browsers and GUI apps will work without manual configuration. The desktop app does this at every start. You can also run the proxy on its own:
+While Kiji runs, it configures your system to route the AI providers' domains, such as `api.openai.com`, through the proxy. Browsers and GUI apps will work without manual configuration. The desktop app does this at every start, unless you turn off **Transparent Proxy** in **Settings → Advanced**. You can also run the proxy on its own:
 
 ```bash
 cd "/Applications/Kiji Privacy Proxy.app/Contents/Resources"

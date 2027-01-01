@@ -1,14 +1,16 @@
 "use strict";
 
-// Desktop Transparent Proxy preference forwarded to the Go backend at spawn.
-// The settings toggle defaults to off and stores a real boolean. Only an
-// explicit true opts in; a missing key, false, or any other value stays off
-// so the backend matches the switch. The result is always the string "true"
-// or "false" — never omitted — so a value inherited from the environment
-// cannot turn interception on.
+// Transparent Proxy preference, forwarded to the Go backend at spawn. On until
+// the user turns the switch off: that is how the app has always started, and
+// Kiji's setup docs rely on it. The settings toggle uses the same default, so
+// it shows what the backend does.
+const TRANSPARENT_PROXY_DEFAULT = true;
 
+// Always the string "true" or "false", never omitted, so a value inherited
+// from the environment cannot override the stored choice.
 function transparentProxyEnv(config) {
-  return config && config.transparentProxyEnabled === true ? "true" : "false";
+  const enabled = config?.transparentProxyEnabled ?? TRANSPARENT_PROXY_DEFAULT;
+  return enabled ? "true" : "false";
 }
 
-module.exports = { transparentProxyEnv };
+module.exports = { TRANSPARENT_PROXY_DEFAULT, transparentProxyEnv };

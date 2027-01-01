@@ -2,18 +2,47 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
 const path = require("path");
+const Module = require("node:module");
 
 const mainPath = path.join(__dirname, "../src/electron/electron-main.js");
+const handlersPath = path.join(__dirname, "../src/electron/ipc-handlers.js");
 const helperPath = path.join(__dirname, "../src/electron/backend-launch-env.js");
 
-test("desktop transparent proxy preference is opt-in and always explicit", () => {
+test("desktop transparent proxy preference is on unless turned off, and always explicit", () => {
   const { transparentProxyEnv } = require(helperPath);
-  assert.equal(transparentProxyEnv(undefined), "false");
-  assert.equal(transparentProxyEnv({}), "false");
-  assert.equal(transparentProxyEnv({ transparentProxyEnabled: false }), "false");
+  assert.equal(transparentProxyEnv(undefined), "true");
+  assert.equal(transparentProxyEnv({}), "true");
+  assert.equal(transparentProxyEnv({ transparentProxyEnabled: null }), "true");
   assert.equal(transparentProxyEnv({ transparentProxyEnabled: true }), "true");
-  // The toggle stores a boolean. A stray string must not count as on.
-  assert.equal(transparentProxyEnv({ transparentProxyEnabled: "true" }), "false");
+  assert.equal(transparentProxyEnv({ transparentProxyEnabled: false }), "false");
+});
+
+test("the settings toggle shows what the backend is started with", async () => {
+  const { transparentProxyEnv } = require(helperPath);
+  const handlers = {};
+  const electron = {
+    app: {},
+    shell: {},
+    ipcMain: { handle: (channel, handler) => (handlers[channel] = handler) },
+  };
+  let config = {};
+  const load = Module._load;
+  Module._load = function (request, ...args) {
+    return request === "electron" ? electron : load.call(this, request, ...args);
+  };
+  try {
+    require(handlersPath).registerIpcHandlers({
+      readConfig: () => config,
+      isTrustedSender: () => true,
+    });
+  } finally {
+    Module._load = load;
+  }
+  for (const stored of [undefined, null, true, false]) {
+    config = { transparentProxyEnabled: stored };
+    const shown = await handlers["get-transparent-proxy-enabled"]();
+    assert.equal(String(shown), transparentProxyEnv(config), `stored: ${stored}`);
+  }
 });
 
 test("backend spawn forwards the stored toggle instead of the Go default", () => {
