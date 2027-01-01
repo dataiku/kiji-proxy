@@ -9,9 +9,9 @@ cd "$(dirname "$0")/../.."
 MODEL_DIR="model/quantized"
 
 if command -v sha256sum >/dev/null 2>&1; then
-    SHA256_CHECK=(sha256sum -c -)
+    SHA256=(sha256sum)
 else
-    SHA256_CHECK=(shasum -a 256 -c -)
+    SHA256=(shasum -a 256)
 fi
 
 # model_signing.py writes "path" followed by "sha256" for every file. It also
@@ -28,7 +28,18 @@ if [ -z "$CHECKSUMS" ]; then
     exit 1
 fi
 
-if ! (cd "$MODEL_DIR" && printf '%s\n' "$CHECKSUMS" | "${SHA256_CHECK[@]}"); then
+FAILED=0
+while read -r expected path; do
+    actual=$("${SHA256[@]}" "$MODEL_DIR/$path" | cut -d' ' -f1) || true
+    if [ "$actual" = "$expected" ]; then
+        echo "$path: OK"
+    else
+        echo "$path: FAILED"
+        FAILED=1
+    fi
+done <<< "$CHECKSUMS"
+
+if [ "$FAILED" -ne 0 ]; then
     echo "❌ $MODEL_DIR does not match model_manifest.json"
     echo "   To get the committed model, run: git lfs pull"
     echo "   If you replaced the model on purpose, update the manifest with:"
