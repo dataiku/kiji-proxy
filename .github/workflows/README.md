@@ -9,6 +9,7 @@ This directory contains all CI/CD workflows for the Kiji Privacy Proxy project.
 | **changesets.yml** | Push to `main` | Creates Version PRs | None |
 | **release.yml** | Release PR merged, Tag `v*`, Manual | Tags, builds all platforms, creates single release | DMG, tar.gz, zip + checksums (90 days) |
 | **lint-and-test.yml** | Push/PR to `main`/`develop` | Linting and tests | None |
+| **python-tests.yml** | PR to `main`/`develop` changing Python inputs | Runs pytest with Hugging Face offline mode enabled | None |
 | **semantic-pr.yml** | PR opened/edited | Enforces Conventional Commits in PR titles | None |
 | **cleanup-artifacts.yml** | Daily (2 AM UTC), Manual | Cleans old artifacts | None |
 | **sign-model.yml** | Manual only | Signs ML models | Signed models (30 days) |
