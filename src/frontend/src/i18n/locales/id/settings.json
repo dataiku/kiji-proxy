@@ -89,6 +89,7 @@
       "addTitle": "Tambah pola",
       "removeTitle": "Hapus pola yang dipilih",
       "help": "Nama setiap pola digunakan sebagai jenis PII yang terdeteksi. Pola menggunakan sintaksis RE2 (Go) dan dicocokkan dengan isi request.",
+      "ignored": "Pola yang jenisnya tidak dicentang akan diabaikan: {{names}}. Centang jenisnya di Entitas yang disamarkan, atau beri pola nama lain.",
       "saveFailedInvalid": "Gagal menyimpan pola. Pastikan setiap nama dan pola merupakan ekspresi RE2 yang valid.",
       "saveFailed": "Gagal menyimpan pola."
     },

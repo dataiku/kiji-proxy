@@ -569,10 +569,11 @@ func TestPIIProfiles_UnavailableModelWithStructuredDetector(t *testing.T) {
 	s.handlePIIEntities(rec, httptest.NewRequest(http.MethodGet, "/api/pii/entities", nil))
 	var body struct {
 		Available []string `json:"available"`
+		Model     []string `json:"model"`
 	}
 	decodeJSON(t, rec, &body)
-	if len(body.Available) != 0 {
-		t.Fatalf("available: %v", body.Available)
+	if len(body.Available) != 0 || body.Model != nil {
+		t.Fatalf("available: %v model: %v", body.Available, body.Model)
 	}
 }
 
