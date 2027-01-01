@@ -33,7 +33,7 @@ func TestMDeBERTaInference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, err := d.Detect(t.Context(), detectors.DetectorInput{Text: "〒100-0001 / contact@example.org"})
+	out, err := d.Detect(t.Context(), detectors.DetectorInput{Text: "4111 1111 1111 1111 / contact@example.org"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestMDeBERTaInference(t *testing.T) {
 	for _, e := range out.Entities {
 		seen[e.Label] = true
 	}
-	if !seen["ZIP"] || !seen["EMAIL"] {
+	if !seen["CREDITCARDNUMBER"] || !seen["EMAIL"] {
 		t.Fatalf("missing structured labels, found %v", seen)
 	}
 }
