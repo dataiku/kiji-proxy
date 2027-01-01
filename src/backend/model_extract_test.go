@@ -241,3 +241,52 @@ func TestExtractEmbeddedModelFilesEmptyTargetDir(t *testing.T) {
 		t.Fatal("expected an error for an empty targetDir")
 	}
 }
+
+func TestPrepareEmbeddedModel(t *testing.T) {
+	model := bigModel()
+	changed := bytes.Clone(model)
+	changed[len(changed)-1]++ // same size, so only the content tells them apart
+
+	tests := []struct {
+		name         string
+		change       func(packagedDir string) error
+		usesPackaged bool
+	}{
+		{"unchanged files", func(string) error { return nil }, true},
+		{"no files", os.RemoveAll, false},
+		{"missing file", func(dir string) error { return os.Remove(filepath.Join(dir, "vocab.txt")) }, false},
+		{"changed file", func(dir string) error { return os.WriteFile(filepath.Join(dir, "model.onnx"), changed, 0600) }, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			packagedDir := filepath.Join(t.TempDir(), "model", "quantized")
+			dataDir := filepath.Join(t.TempDir(), "model", "quantized")
+			if err := extractEmbeddedModelFiles(testModelFS(model), packagedDir); err != nil {
+				t.Fatal(err)
+			}
+			if err := tt.change(packagedDir); err != nil {
+				t.Fatal(err)
+			}
+
+			got, err := prepareEmbeddedModel(testModelFS(model), packagedDir, dataDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.usesPackaged {
+				if got != packagedDir {
+					t.Errorf("got %q, want the packaged files in %q", got, packagedDir)
+				}
+				if _, err := os.Stat(dataDir); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the model was also extracted into %q (stat: %v)", dataDir, err)
+				}
+				return
+			}
+			if got != dataDir {
+				t.Errorf("got %q, want the extracted files in %q", got, dataDir)
+			}
+			if !holdsEmbeddedModel(testModelFS(model), dataDir) {
+				t.Error("the extracted model differs from the embedded one")
+			}
+		})
+	}
+}
