@@ -291,7 +291,9 @@ func (d *ONNXModelDetectorSimple) Detect(ctx context.Context, input DetectorInpu
 	}
 
 	// Tokenization is untruncated. Offsets refer to the full original text.
-	encoding, err := d.tokenizer.EncodeWithOptionsErr(input.Text, true, tokenizers.WithReturnOffsets())
+	// The native tokenizer stops at a NUL byte, so pass a space of the same length.
+	tokenizerText := strings.ReplaceAll(input.Text, "\x00", " ")
+	encoding, err := d.tokenizer.EncodeWithOptionsErr(tokenizerText, true, tokenizers.WithReturnOffsets())
 	if err != nil {
 		return DetectorOutput{}, fmt.Errorf("tokenize input: %w", err)
 	}
