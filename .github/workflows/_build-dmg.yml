@@ -39,7 +39,6 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          lfs: true
           fetch-depth: 0
 
       - name: Setup Go
@@ -74,14 +73,6 @@ jobs:
         id: deps
         uses: ./.github/actions/extract-tokenizers-version
 
-      - name: Cache LFS objects
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .git/lfs
-          key: lfs-${{ runner.os }}-${{ hashFiles('.gitattributes') }}
-          restore-keys: |
-            lfs-${{ runner.os }}-
-
       - name: Cache tokenizers library
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -100,13 +91,10 @@ jobs:
         id: version
         uses: ./.github/actions/extract-version
 
-      - name: Verify Git LFS Files
-        uses: ./.github/actions/verify-lfs-model
-
       - name: Install Python Dependencies
         run: |
           uv venv --python 3.13
-          uv pip install onnxruntime==1.24.2
+          uv pip install onnxruntime==1.24.2 huggingface_hub==0.36.2
 
       - name: Install Root Dependencies
         run: npm ci

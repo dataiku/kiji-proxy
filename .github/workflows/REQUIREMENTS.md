@@ -108,14 +108,9 @@ All other credentials live in environments — see §2. No PATs are required any
 
 ---
 
-## 4. Git LFS
+## 4. Embedded model
 
-`release.yml` (build-dmg, build-linux) and any workflow that touches `model/quantized/model.onnx` **require Git LFS** to be enabled on the repository.
-
-- **Settings → General → Features → Git LFS** must be on.
-- Checkouts use `actions/checkout@v6` with `lfs: true` and explicitly run `git lfs pull` before building.
-- A size-check step fails the build if `model/quantized/model.onnx` is still a pointer file (<1000 bytes).
-- LFS bandwidth/storage quotas apply — forks must enable LFS billing or the builds will fail with rate-limit errors.
+Release jobs stage the pinned FP32 mDeBERTa export from Hugging Face and verify all 210 files. They require anonymous access to the approved revision. While the repository is restricted, keep distribution disabled and use an authorized local snapshot for testing. Do not add private model credentials to public builds.
 
 ---
 
@@ -251,7 +246,7 @@ Edit the template in-repo to change cask metadata (description, zap paths, depen
 
 - [ ] Enable Actions (Settings → Actions → General)
 - [ ] Set workflow permissions to read/write and allow PR creation
-- [ ] Enable Git LFS and confirm bandwidth quota
+- [ ] Confirm redistribution approval and anonymous read access to the pinned model
 - [ ] Create labels: `release`, `dependencies`, `github-actions`, `javascript`, `go`
 - [ ] Create `DMG Build Environment` with the 5 Apple secrets and maintainer-approval rule (only if you need signed macOS builds)
 - [ ] Configure branch protection on `main` with the status checks listed above
