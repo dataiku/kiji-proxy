@@ -212,36 +212,9 @@ func (r *MaskingRequest) MaskText(text string, logPrefix string) MaskedResult {
 		}
 		aliasDummy, isAlias := aliasDummies[originalText]
 
-		// Reuse a previously assigned dummy if we have one, so the same original
-		// PII maps to the same dummy across requests. Generate + persist on miss.
-		var maskedEntityText string
-		if r.session != nil {
-			dummy, ok, err := r.session.dummy(r.ctx, originalText)
-			if err != nil {
-				r.err = err
-				return MaskedResult{}
-			}
-			if ok {
-				maskedEntityText = dummy
-			} else {
-				maskedEntityText = s.generator.GenerateReplacement(entity.Label, originalText)
-				if stored, err := s.mapping.AddMapping(r.ctx, originalText, maskedEntityText, entity.Label, entity.Confidence, func() string { return s.generator.GenerateReplacement(entity.Label, originalText) }); err == nil {
-					maskedEntityText = stored
-				} else {
-					if r.ctx.Err() != nil {
-						r.err = r.ctx.Err()
-						return MaskedResult{}
-					}
-					// Never emit a reused token if storage failed: it could unmask to someone
-					// else's value. Only this request can restore an unrecorded fresh token.
-					maskedEntityText = freshMappingPlaceholder()
-				}
-				r.session.remember(originalText, maskedEntityText)
-			}
-		} else if aliasDummy != "" {
-			maskedEntityText = aliasDummy
-		} else {
-			maskedEntityText = s.generator.GenerateReplacement(entity.Label, originalText)
+		maskedEntityText := r.replacementFor(entity, aliasDummy)
+		if r.err != nil {
+			return MaskedResult{}
 		}
 
 		// Store mapping for restoration
@@ -297,6 +270,44 @@ func (r *MaskingRequest) MaskText(text string, logPrefix string) MaskedResult {
 		MaskedToOriginal: maskedToOriginal,
 		Entities:         entities,
 	}
+}
+
+// replacementFor returns the dummy for an entity and records it for reuse. Without
+// a mapping store it returns fallback, if set, so that repeats within one text
+// share a dummy. On failure it sets r.err.
+func (r *MaskingRequest) replacementFor(entity detectors.Entity, fallback string) string {
+	generate := func() string {
+		return r.service.generator.GenerateReplacement(entity.Label, entity.Text)
+	}
+	if r.session == nil {
+		if fallback != "" {
+			return fallback
+		}
+		return generate()
+	}
+
+	// Reuse a previously assigned dummy if we have one, so the same original
+	// PII maps to the same dummy across requests. Generate + persist on miss.
+	dummy, ok, err := r.session.dummy(r.ctx, entity.Text)
+	if err != nil {
+		r.err = err
+		return ""
+	}
+	if ok {
+		return dummy
+	}
+	dummy, err = r.service.mapping.AddMapping(r.ctx, entity.Text, generate(), entity.Label, entity.Confidence, generate)
+	if err != nil {
+		if r.ctx.Err() != nil {
+			r.err = r.ctx.Err()
+			return ""
+		}
+		// Never emit a reused token if storage failed: it could unmask to someone
+		// else's value. Only this request can restore an unrecorded fresh token.
+		dummy = freshMappingPlaceholder()
+	}
+	r.session.remember(entity.Text, dummy)
+	return dummy
 }
 
 // duplicateAliases returns one entity, positioned in text, for every whole-word
@@ -374,8 +385,9 @@ func isWholeWord(text string, start, end int) bool {
 		return false
 	}
 	first, _ := utf8.DecodeRuneInString(text[start:])
-	return !(isSpacedWordRune(lastBaseRune(text[:start])) && isSpacedWordRune(first)) &&
-		!(isSpacedWordRune(lastBaseRune(text[:end])) && isSpacedWordRune(next))
+	joinsBefore := isSpacedWordRune(lastBaseRune(text[:start])) && isSpacedWordRune(first)
+	joinsAfter := isSpacedWordRune(lastBaseRune(text[:end])) && isSpacedWordRune(next)
+	return !joinsBefore && !joinsAfter
 }
 
 // lastBaseRune returns the last rune of s that is not a combining mark.

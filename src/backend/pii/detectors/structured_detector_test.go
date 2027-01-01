@@ -253,3 +253,39 @@ func BenchmarkStructuredDetectorDigitGroups(b *testing.B) {
 		})
 	}
 }
+
+// Punctuation and markup that touch a card or IBAN must not hide it.
+func TestStructuredDetectorIdentifierContext(t *testing.T) {
+	tests := []struct {
+		name, text string
+		want       []string
+	}{
+		{"non-breaking hyphen", "4111\u20111111\u20111111\u20111111 DE89\u20113704\u20110044\u20110532\u20110130\u201100", []string{"4111\u20111111\u20111111\u20111111", "DE89\u20113704\u20110044\u20110532\u20110130\u201100"}},
+		{"other dashes", "4111\u20101111\u20121111\u20131111 4111\u22121111\u22121111\u22121111", []string{"4111\u20101111\u20121111\u20131111", "4111\u22121111\u22121111\u22121111"}},
+		{"narrow spaces", "4111\u20091111\u20071111\u20091111", []string{"4111\u20091111\u20071111\u20091111"}},
+		{"underscores", "_4111111111111111_ card_4111111111111111 _GB82WEST12345698765432_", []string{"4111111111111111", "4111111111111111", "GB82WEST12345698765432"}},
+		{"list number", "1.4111 1111 1111 1111", []string{"4111 1111 1111 1111"}},
+		{"fraction", "0.4532015112830366 1.4111111111111111", nil},
+		{"escaped newline", `{"a":"Hi\n4111111111111111\tDE89370400440532013000\r4111 1111 1111 1111"}`, []string{"4111111111111111", "DE89370400440532013000", "4111 1111 1111 1111"}},
+		{"lowercase iban after backslash", `\nl91abna0417164300`, []string{"nl91abna0417164300"}},
+		{"letters still join", "n4111111111111111 4111111111111111n", nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := NewStructuredDetector().Detect(t.Context(), DetectorInput{Text: tc.text})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, e := range out.Entities {
+				if tc.text[e.StartPos:e.EndPos] != e.Text {
+					t.Fatalf("bad entity %+v", e)
+				}
+				got = append(got, e.Text)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
