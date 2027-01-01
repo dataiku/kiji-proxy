@@ -96,7 +96,7 @@ The standalone backend runs as a headless server. Configure via environment vari
 
 **System Requirements:**
 - macOS 10.13 or later
-- 500MB free disk space
+- 3GB free disk space
 - Intel or Apple Silicon processor
 
 **Installation Steps:**
@@ -177,7 +177,7 @@ sudo networksetup -setautoproxystate "Wi-Fi" off
 
 **System Requirements:**
 - Linux kernel 3.10+
-- 200MB free disk space
+- 3GB free disk space
 - x86_64 architecture
 - GCC runtime libraries (usually pre-installed)
 
