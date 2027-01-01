@@ -903,6 +903,7 @@ def generate(
                     "text": text,
                     "privacy_mask": mask,
                     "coreferences": [],
+                    "label_repeats": False,
                     "language": "English",
                     "country": c.country,
                     "source": f"synthetic_ids_{c.code}",

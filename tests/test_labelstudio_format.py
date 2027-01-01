@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import pytest
+
+from model.dataset.id_templates import generate as generate_ids
 from model.dataset.labelstudio.labelstudio_format import convert_sample_to_labelstudio
+from model.dataset.synthetic_negatives import generate as generate_negatives
 
 
 def _spans(sample: dict) -> list[tuple[int, int, str, str]]:
@@ -118,3 +122,89 @@ def test_pii_free_rows_are_kept_only_when_marked():
         "source": None,
     }
     assert convert(unmarked, "b.json") is None
+
+
+def test_longer_value_wins_over_a_nested_one_without_offsets():
+    text = "Anna-Lena und Lena kommen."
+    spans = _spans(
+        {
+            "text": text,
+            "privacy_mask": [
+                {"value": "Lena", "label": "FIRSTNAME"},
+                {"value": "Anna-Lena", "label": "FIRSTNAME"},
+            ],
+        }
+    )
+    assert [(s, e, v) for s, e, _, v in spans] == [
+        (0, 9, "Anna-Lena"),
+        (14, 18, "Lena"),
+    ]
+
+
+def test_fallback_search_does_not_label_inside_a_labelled_value():
+    text = "Anna-Lena kommt."
+    spans = _spans(
+        {
+            "text": text,
+            "privacy_mask": [
+                {"value": "Anna-Lena", "label": "FIRSTNAME"},
+                {"value": "Lena", "label": "FIRSTNAME"},
+            ],
+        }
+    )
+    assert spans == [(0, 9, "FIRSTNAME", "Anna-Lena")]
+
+
+def test_nested_value_does_not_take_a_repeat_of_the_longer_one():
+    text = "Anna-Lena kommt. Anna-Lena geht. Lena bleibt."
+    spans = _spans(
+        {
+            "text": text,
+            "privacy_mask": [
+                {"value": "Anna-Lena", "label": "FIRSTNAME"},
+                {"value": "Lena", "label": "FIRSTNAME"},
+            ],
+        }
+    )
+    assert [(s, e, v) for s, e, _, v in spans] == [
+        (0, 9, "Anna-Lena"),
+        (17, 26, "Anna-Lena"),
+        (33, 37, "Lena"),
+    ]
+
+
+def test_nested_value_with_offsets_does_not_split_a_longer_one():
+    text = "Jonas Koch kommt."
+    spans = _spans(
+        {
+            "text": text,
+            "privacy_mask": [
+                {"value": "Jonas", "label": "FIRSTNAME", "start": 0, "end": 5},
+                {"value": "Jonas Koch", "label": "NAME"},
+            ],
+        }
+    )
+    assert spans == [(0, 10, "NAME", "Jonas Koch")]
+
+
+def test_repeats_are_not_labelled_when_the_row_turns_them_off():
+    text = "Herr Koch dankt dem Koch der Kantine."
+    spans = _spans(
+        {
+            "text": text,
+            "privacy_mask": [
+                {"value": "Koch", "label": "SURNAME", "start": 5, "end": 9}
+            ],
+            "label_repeats": False,
+        }
+    )
+    assert spans == [(5, 9, "SURNAME", "Koch")]
+
+
+@pytest.mark.parametrize("generate", [generate_negatives, generate_ids])
+def test_generator_rows_get_no_extra_labels(generate):
+    for row in generate(5000, seed=13):
+        expected = [
+            (m["start"], m["end"], m["label"], m["value"]) for m in row["privacy_mask"]
+        ]
+        assert _spans(row) == sorted(expected)
