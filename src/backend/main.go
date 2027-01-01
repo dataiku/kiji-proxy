@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dataiku/kiji-proxy/src/backend/config"
+	"github.com/dataiku/kiji-proxy/src/backend/paths"
 	"github.com/dataiku/kiji-proxy/src/backend/server"
 	"github.com/dataiku/kiji-proxy/src/backend/telemetry"
 	"github.com/joho/godotenv"
@@ -122,24 +123,34 @@ func run(configPath *string) error {
 		log.Println("Using file system UI and model files (development mode)")
 	} else {
 		// Production mode - use embedded files
-		// Extract model files to temporary directory for ONNX runtime
-		log.Printf("Extracting embedded model files into %s ...", embeddedModelDir)
-		err := extractEmbeddedModelFiles(modelFiles, embeddedModelDir)
+		var packagedDir, dataDir string
+		if embeddedModelDir != "" {
+			dataDir = filepath.Join(paths.AppDataDir(), embeddedModelDir)
+			if exe, err := os.Executable(); err == nil {
+				packagedDir = filepath.Join(filepath.Dir(exe), embeddedModelDir)
+			}
+		}
+		modelDir, err := prepareEmbeddedModel(modelFiles, packagedDir, dataDir)
+		if err != nil && embeddedModelDir != "" && cfg.ONNXModelDirectory == "" {
+			// This binary ships its model. Starting without it would leave only
+			// the pattern-based detectors running.
+			return fmt.Errorf("extract embedded model: %w", err)
+		}
 		if err != nil {
 			log.Printf("Warning: Failed to extract model files: %v", err)
 			log.Println("Falling back to file system model files")
 		} else {
 			log.Println("Model files extracted successfully")
-			extractedModelPath := filepath.Join(embeddedModelDir, "model.onnx")
+			extractedModelPath := filepath.Join(modelDir, "model.onnx")
 			if _, err := os.Stat(extractedModelPath); err == nil {
 				log.Printf("✅ Extracted model file verified at: %s", extractedModelPath)
 			} else {
 				log.Printf("❌ Extracted model file NOT found at: %s (error: %v)", extractedModelPath, err)
 			}
-			// Pin runtime config to the directory we just extracted into so the
+			// Pin runtime config to the directory we just prepared so the
 			// ModelManager loads the embedded variant rather than whatever the
 			// (possibly empty) ONNXModelDirectory defaults to.
-			cfg.ONNXModelDirectory = embeddedModelDir
+			cfg.ONNXModelDirectory = modelDir
 		}
 
 		srv, err = server.NewServerWithEmbedded(cfg, uiFiles, modelFiles, version)
