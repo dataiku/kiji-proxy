@@ -1,7 +1,6 @@
 package proxy
 
 import (
-	"bytes"
 	"encoding/json"
 )
 
@@ -50,9 +49,8 @@ func (s *anthropicCodec) transformEvent(lines [][]byte) []byte {
 		} `json:"delta"`
 	}
 	for i, ln := range lines {
-		t := bytes.TrimRight(ln, "\r\n")
-		if bytes.HasPrefix(t, []byte("data: ")) {
-			if json.Unmarshal(t[len("data: "):], &evt) == nil {
+		if data, ok := sseData(ln); ok {
+			if json.Unmarshal(data, &evt) == nil {
 				dataIdx = i
 			}
 			break

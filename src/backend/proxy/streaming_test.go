@@ -673,3 +673,33 @@ func TestCodecForProvider_OpenAICompatibleProvidersRestoreChatChunks(t *testing.
 		})
 	}
 }
+
+// The space after "data:" is optional in SSE, so both framings must restore.
+func TestCodecsRestoreDataLineWithoutSpace(t *testing.T) {
+	mapping := map[string]string{"dummy@example.com": "real@example.com"}
+	cases := map[string]struct {
+		codec streamCodec
+		event string
+	}{
+		"openai responses": {
+			codec: newOpenAICodec(mapping),
+			event: "event: response.output_text.done\n" + `data:{"type":"response.output_text.done","text":"dummy@example.com"}` + "\n\n",
+		},
+		"openai chat": {
+			codec: newOpenAICodec(mapping),
+			event: `data:{"object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"dummy@example.com "},"finish_reason":"stop"}]}` + "\n\n",
+		},
+		"anthropic": {
+			codec: newAnthropicCodec(mapping),
+			event: "event: content_block_delta\n" + `data:{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"dummy@example.com "}}` + "\n\n",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			out := string(tc.codec.transformEvent(sseLines(tc.event))) + string(tc.codec.flushTail())
+			if !strings.Contains(out, "real@example.com") || strings.Contains(out, "dummy@example.com") {
+				t.Errorf("PII not restored: %q", out)
+			}
+		})
+	}
+}
