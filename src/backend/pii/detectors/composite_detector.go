@@ -11,8 +11,7 @@ import (
 // CompositeDetector runs several detectors over the same input and merges their
 // results into a single set of entities. It implements the Detector interface, so
 // it can be used anywhere a single detector is expected (e.g. as the detector a
-// ModelManager hands out). Structured rules are applied last so that another
-// detector's partial match cannot shorten them.
+// ModelManager hands out).
 type CompositeDetector struct {
 	detectors []Detector
 }
@@ -52,9 +51,8 @@ func (c *CompositeDetector) EntityTypes() []string {
 	return types
 }
 
-// Detect runs every child detector. Ordinary groups use mergeChunkEntities,
-// which preserves the union of overlapping sensitive offsets. Structured matches
-// overlay the merged predictions without discarding uncovered fragments.
+// Detect runs every child detector and combines them with mergeChunkEntities,
+// which preserves the union of overlapping sensitive offsets.
 //
 // A single detector failing does not fail the whole detection: its error is
 // logged and the entities from the detectors that succeeded are still returned.
@@ -62,7 +60,6 @@ func (c *CompositeDetector) EntityTypes() []string {
 // only returns an error when every detector failed.
 func (c *CompositeDetector) Detect(ctx context.Context, input DetectorInput) (DetectorOutput, error) {
 	groups := make([][]Entity, 0, len(c.detectors))
-	var structured []Entity
 	var candidates []Entity
 	var errs []error
 
@@ -85,11 +82,6 @@ func (c *CompositeDetector) Detect(ctx context.Context, input DetectorInput) (De
 			source = out.Entities
 		}
 		candidates = append(candidates, enabledEntities(source, input.DisabledEntities)...)
-		if _, ok := d.(*StructuredDetector); ok {
-			structured = overlayStructured(input.Text, structured, out.Entities)
-			groups = append(groups, nil) // Count this successful detector.
-			continue
-		}
 		groups = append(groups, out.Entities)
 	}
 
@@ -102,7 +94,7 @@ func (c *CompositeDetector) Detect(ctx context.Context, input DetectorInput) (De
 
 	return DetectorOutput{
 		Text:       input.Text,
-		Entities:   overlayStructured(input.Text, mergeChunkEntities(groups, input.Text), structured),
+		Entities:   mergeChunkEntities(groups, input.Text),
 		Candidates: candidates,
 	}, nil
 }
