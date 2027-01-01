@@ -87,6 +87,11 @@ func NewONNXModelDetectorSimple(modelPath string, tokenizerPath string) (*ONNXMo
 			"./build/libonnxruntime.so.1.24.2", // Development: in build directory
 			"./libonnxruntime.so.1.24.2",       // CWD
 		}
+		if exe, err := os.Executable(); err == nil {
+			// Linux packages keep lib/ next to the binary's bin/. Look there first,
+			// so the package works from any working directory.
+			onnxPaths = append([]string{filepath.Join(filepath.Dir(exe), "..", "lib", "libonnxruntime.so.1.24.2")}, onnxPaths...)
+		}
 
 		for _, p := range onnxPaths {
 			if _, err := os.Stat(p); err == nil {

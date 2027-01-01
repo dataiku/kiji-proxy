@@ -13,6 +13,6 @@ import "embed"
 //go:embed model/quantized/*
 var modelFiles embed.FS
 
-// embeddedModelDir is the on-disk directory the embedded model files are
-// extracted into at startup, and the directory the runtime loads from.
+// embeddedModelDir is where the embedded model files are extracted at startup and
+// loaded from, relative to the app data directory.
 const embeddedModelDir = "model/quantized"
