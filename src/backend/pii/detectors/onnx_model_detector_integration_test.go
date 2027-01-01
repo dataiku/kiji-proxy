@@ -288,3 +288,26 @@ func TestONNXModelDetector_EmptyText(t *testing.T) {
 		t.Errorf("Expected 0 entities for empty text, got %d", len(output.Entities))
 	}
 }
+
+// The tokenizer stops at a NUL byte, which must not hide the text after it.
+func TestONNXModelDetector_Detect_NUL(t *testing.T) {
+	skipIfNoONNX(t)
+
+	detector, err := NewONNXModelDetectorSimple(testModelPath, testTokenizerPath)
+	if err != nil {
+		t.Fatalf("Failed to create detector: %v", err)
+	}
+	defer detector.Close()
+
+	input := DetectorInput{Text: "Hello\x00 write to john@example.com"}
+	output, err := detector.Detect(context.Background(), input)
+	if err != nil {
+		t.Fatalf("Detect failed: %v", err)
+	}
+	for _, e := range output.Entities {
+		if e.Label == "EMAIL" && e.Text == "john@example.com" && input.Text[e.StartPos:e.EndPos] == e.Text {
+			return
+		}
+	}
+	t.Errorf("email after NUL not detected: %+v", output.Entities)
+}

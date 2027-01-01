@@ -123,6 +123,28 @@ func (mm *ModelManager) GetDetectorWith(extra ...pii.Detector) (pii.Detector, er
 	}
 }
 
+// EntityTypes returns every entity label the enabled static detectors and model
+// can emit. Unlike GetDetectorWith it does not degrade when the ONNX model is
+// enabled but unavailable: the remaining labels would be an incomplete list that
+// callers could mistake for the full set, so it returns an error instead.
+func (mm *ModelManager) EntityTypes() ([]string, error) {
+	mm.mu.RLock()
+	defer mm.mu.RUnlock()
+
+	active := make([]pii.Detector, 0, len(mm.extraDetectors)+1)
+	if mm.onnxEnabled {
+		if !mm.isHealthy || mm.currentDetector == nil {
+			return nil, fmt.Errorf("model is unhealthy: %w", mm.lastError)
+		}
+		active = append(active, mm.currentDetector)
+	}
+	active = append(active, mm.extraDetectors...)
+	if len(active) == 0 {
+		return nil, fmt.Errorf("no detectors available")
+	}
+	return pii.NewCompositeDetector(active...).EntityTypes(), nil
+}
+
 // ReloadModel reloads the model from the specified directory with validation
 func (mm *ModelManager) ReloadModel(newDirectory string) error {
 	log.Printf("[ModelManager] Reloading model from directory: %s", newDirectory)
