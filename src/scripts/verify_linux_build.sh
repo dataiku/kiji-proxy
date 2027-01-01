@@ -168,8 +168,9 @@ if ps -p $BINARY_PID > /dev/null 2>&1; then
             echo -e "${GREEN}✓${NC} /health responded"
             ((++CHECKS_PASSED))
 
-            # The served index.html mounts the React app into <div id="root">.
-            if curl -fsS http://localhost:8080/ 2>/dev/null | grep -qi 'id="root"'; then
+            # The served index.html mounts the React app into <div id="root">. The
+            # production build drops the quotes.
+            if curl -fsS http://localhost:8080/ 2>/dev/null | grep -qiE 'id="?root"?'; then
                 echo -e "${GREEN}✓${NC} Web UI served on / (index.html contains app root)"
                 ((++CHECKS_PASSED))
             else
