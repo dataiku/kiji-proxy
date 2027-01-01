@@ -51,6 +51,13 @@ func (p *stubDetectorProvider) GetDetectorWith(extra ...detectors.Detector) (det
 	return p.detector, nil
 }
 
+func (p *stubDetectorProvider) EntityTypes() ([]string, error) {
+	if p.err != nil {
+		return nil, p.err
+	}
+	return p.detector.EntityTypes(), nil
+}
+
 // resolveTestProfile builds a ResolvedProfile through a ProfileStore (no
 // persistence, regex detector enabled) so tests exercise the real compilation.
 func resolveTestProfile(t *testing.T, p config.PIIProfile) *ResolvedProfile {
@@ -627,5 +634,67 @@ func TestMaskText_OverlapRetainsRepeatedName(t *testing.T) {
 		if svc.RestorePII(got.MaskedText, got.MaskedToOriginal) != text {
 			t.Fatal("alias restoration failed")
 		}
+	}
+}
+
+// A fragment absorbed by a longer detection is masked where it repeats as a
+// whole word, never inside an unrelated word. In want, {x} is x's dummy.
+func TestMaskText_AliasWholeWordsOnly(t *testing.T) {
+	tests := []struct {
+		name, text, full, fragment, want string
+	}{
+		{"inside other words", "Johnson is a person with a reason", "Johnson", "son", "{Johnson} is a person with a reason"},
+		{"standalone repeat", "Johnson is a person, son. (son) son's", "Johnson", "son", "{Johnson} is a person, {son}. ({son}) {son}'s"},
+		{"repeat of the full value", "Zev Quill met Zev. Zev Quill left", "Zev Quill", "Zev", "{Zev Quill} met {Zev}. {Zev Quill} left"},
+		{"digits and underscore", "Johnson son2 2son son_id son", "Johnson", "son", "{Johnson} son2 2son son_id {son}"},
+		{"accented letters", "Johnson éson soné son", "Johnson", "son", "{Johnson} éson soné {son}"},
+		{"combining marks", "Johnson e\u0301son son\u0301 son", "Johnson", "son", "{Johnson} e\u0301son son\u0301 {son}"},
+		{"cyrillic", "Иванов, Ивановка, Иван", "Иванов", "Иван", "{Иванов}, {Иванов}ка, {Иван}"},
+		{"cyrillic inside word", "Петрович Петрушка Петр", "Петрович", "Петр", "{Петрович} Петрушка {Петр}"},
+		{"chinese", "王小明说小明来了", "王小明", "小明", "{王小明}说{小明}来了"},
+		{"japanese", "山田太郎です。太郎さんは", "山田太郎", "太郎", "{山田太郎}です。{太郎}さんは"},
+		{"japanese long vowel", "メアリー・スミスとメアリー3人", "メアリー・スミス", "メアリー", "{メアリー・スミス}と{メアリー}3人"},
+		{"japanese combining mark", "Zev Quillか\u3099Zevと", "Zev Quill", "Zev", "{Zev Quill}か\u3099{Zev}と"},
+		{"korean", "이민서가 왔고 민서는 갔다", "이민서", "민서", "{이민서}가 왔고 {민서}는 갔다"},
+		{"latin next to cjk", "Zev QuillとZevさん", "Zev Quill", "Zev", "{Zev Quill}と{Zev}さん"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			full := entityAt(t, tc.text, tc.full, "SURNAME")
+			at := strings.Index(tc.full, tc.fragment)
+			c := detectors.NewCompositeDetector(&stubDetector{entities: []detectors.Entity{
+				full, entity(tc.fragment, "FIRSTNAME", full.StartPos+at, full.StartPos+at+len(tc.fragment)),
+			}})
+			svc := NewMaskingService(&stubDetectorProvider{detector: c}, NewGeneratorService(), NewPIIMappingWithDB(newTestDB(t), true))
+
+			got := mustMaskText(t, svc, tc.text, "[test]")
+
+			want := tc.want
+			for masked, original := range got.MaskedToOriginal {
+				want = strings.ReplaceAll(want, "{"+original+"}", masked)
+			}
+			if got.MaskedText != want {
+				t.Errorf("MaskedText = %q, want %q", got.MaskedText, want)
+			}
+			if restored := svc.RestorePII(got.MaskedText, got.MaskedToOriginal); restored != tc.text {
+				t.Errorf("restored %q, want %q", restored, tc.text)
+			}
+		})
+	}
+}
+
+// The original text decides the boundary, not a dummy that replaced a neighbor.
+func TestMaskText_AliasNextToReplacedEntity(t *testing.T) {
+	text := "Zev Quill 田中Zev"
+	c := detectors.NewCompositeDetector(&stubDetector{entities: []detectors.Entity{
+		entityAt(t, text, "Zev Quill", "SURNAME"),
+		entityAt(t, text, "Zev", "FIRSTNAME"),
+		entityAt(t, text, "田中", "SURNAME"),
+	}})
+	// Without a mapping store, every repeat must still share one dummy.
+	svc := NewMaskingService(&stubDetectorProvider{detector: c}, NewGeneratorService(), nil)
+	got := mustMaskText(t, svc, text, "[test]")
+	if strings.HasSuffix(got.MaskedText, "Zev") {
+		t.Fatalf("repeated name exposed: %q", got.MaskedText)
 	}
 }
