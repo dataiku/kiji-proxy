@@ -195,7 +195,8 @@ sudo systemctl enable --now kiji-privacy-proxy
 sudo systemctl status kiji-privacy-proxy
 ```
 
-To uninstall: `sudo dpkg -r kiji-privacy-proxy`.
+To uninstall: `sudo dpkg -r kiji-privacy-proxy`. This leaves the service's data in
+`/var/lib/kiji-proxy`, including the extracted model (about 1.1 GB).
 
 **Manual Install (other distros — tarball):**
 

@@ -80,7 +80,9 @@ git lfs pull
 
 Packaged builds embed `model/quantized/`, which comes from Git LFS. You don't need a Hugging Face account to build or run Kiji. `make stage-model` checks every file against `model_manifest.json` before copying the model into the build, so an unfetched LFS pointer or mismatched weights stop the build.
 
-At startup, Kiji extracts the model to `model/quantized` in its working directory. With ONNX enabled, a packaged build exits if it can't load its model, and it also uses structured detection and dynamic padding (see [Masking Controls](08-masking-controls.md#onnx-padding)). If you load another model from Settings and it fails, Kiji keeps using the current one.
+At startup, Kiji extracts the model to `model/quantized` in its data directory: `~/Library/Application Support/Kiji Privacy Proxy` on macOS, and `$KIJI_DATA_PATH` or `~/.kiji-proxy` on Linux. With ONNX enabled, a packaged build exits if it can't load its model, and it also uses structured detection and dynamic padding (see [Masking Controls](08-masking-controls.md#onnx-padding)). If you load another model from Settings and it fails, Kiji keeps using the current one.
+
+This doesn't apply when you start the binary with `-config`. That is a development mode, which loads the model and web UI from disk instead of using the embedded ones.
 
 To reproduce the training or review the dataset, see [Reproducing the shipped model](07-customizing-pii-model.md#reproducing-the-shipped-model).
 
