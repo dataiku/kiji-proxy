@@ -15,6 +15,8 @@ This chapter covers the controls that decide **what** Kiji masks and let you **r
 - [Mapping expiration](#mapping-expiration)
 - [PII detection sensitivity](#pii-detection-sensitivity)
 - [Choosing which entities to mask](#choosing-which-entities-to-mask)
+- [ONNX padding](#onnx-padding)
+- [Structured PII rules](#structured-pii-rules)
 - [Custom regex patterns](#custom-regex-patterns)
 - [Reviewing and deleting masked entities](#reviewing-and-deleting-masked-entities)
 - [For standalone / automation](#for-standalone--automation)
@@ -245,6 +247,32 @@ By default every type is masked. Kiji stores your choice as an *exclusion list* 
 **Example:** if your workflow legitimately needs the model to see company names, uncheck **Company Name**. Emails, SSNs, and everything else still get masked.
 
 <!-- Screenshot: Entities to Mask checkbox grid with one type unchecked -->
+
+---
+
+## ONNX padding
+
+By default, Kiji pads each model input to 512 tokens. For a model that supports variable sequence lengths, set `ONNX_DYNAMIC_PADDING=true` in the backend environment and restart Kiji. Short inputs then use their actual token count. Longer messages still use overlapping windows of up to 512 tokens.
+
+If a shorter inference fails, Kiji retries at 512 tokens. A successful retry keeps that detector at 512 until it reloads. This option leaves model selection and confidence thresholds unchanged.
+
+---
+
+## Structured PII rules
+
+Overlapping enabled detections are masked across their full combined extent, including nested and crossing matches. Adjacent matches remain separate. Profile exclusions apply before merging, so disabling a label cannot hide another enabled match.
+
+To add deterministic detection of email addresses, payment cards and IBANs across all profiles, set the top-level `detectors` field in your proxy configuration and restart Kiji. The default remains `["onnx", "regex"]`.
+
+```json
+{"detectors": ["onnx", "regex", "structured"]}
+```
+
+- **EMAIL** covers the common `name@example.org` form, including accented Latin letters.
+- **CREDITCARDNUMBER** covers Visa, Mastercard, American Express, JCB, Discover (6011 and 65) and UnionPay numbers with a valid Luhn checksum.
+- **IBAN** uses [SWIFT country lengths](https://www.swift.com/standards/data-standards/iban-international-bank-account-number) and a mod-97 checksum for AT, BE, CH, DE, ES, FR, GB, IE, IT, NL and PT.
+
+Card numbers and IBANs may contain spaces and hyphens. Rule hits have confidence 1.0, follow profile exclusions and merge with overlapping model predictions like any other match. Invalid checksums and unsupported formats can still be detected by the model. A valid checksum does not confirm that an account is active.
 
 ---
 

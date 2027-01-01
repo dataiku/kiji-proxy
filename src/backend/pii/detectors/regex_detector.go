@@ -133,8 +133,8 @@ func (d *RegexDetector) EntityTypes() []string {
 	return types
 }
 
-// Detect runs every configured pattern over the input and returns one entity per
-// match, labeled with the pattern's name. StartPos/EndPos are byte offsets into
+// Detect runs every configured pattern and merges overlapping enabled matches.
+// The strongest prediction supplies the replacement label. StartPos/EndPos are byte offsets into
 // input.Text, matching the convention used elsewhere for position-based masking.
 func (d *RegexDetector) Detect(ctx context.Context, input DetectorInput) (DetectorOutput, error) {
 	// Snapshot patterns and threshold under the lock so detection isn't affected
@@ -172,9 +172,11 @@ func (d *RegexDetector) Detect(ctx context.Context, input DetectorInput) (Detect
 		}
 	}
 
+	entities = enabledEntities(entities, input.DisabledEntities)
 	return DetectorOutput{
-		Text:     input.Text,
-		Entities: entities,
+		Text:       input.Text,
+		Entities:   mergeChunkEntities([][]Entity{entities}, input.Text),
+		Candidates: entities,
 	}, nil
 }
 

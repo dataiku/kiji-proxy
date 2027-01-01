@@ -893,7 +893,7 @@ func enabledDetectorSet(names []string) map[string]bool {
 	enabled := make(map[string]bool, len(names))
 	for _, name := range names {
 		switch name {
-		case config.DetectorTypeONNX, config.DetectorTypeRegex:
+		case config.DetectorTypeONNX, config.DetectorTypeRegex, config.DetectorTypeStructured:
 			enabled[name] = true
 		default:
 			log.Printf("[Handler] Unknown detector %q in config; ignoring", name)
@@ -922,8 +922,12 @@ func NewHandler(cfg *config.Config) (*Handler, error) {
 	enabled := enabledDetectorSet(cfg.Detectors)
 	onnxEnabled := enabled[config.DetectorTypeONNX]
 
-	log.Printf("[Handler] Initializing ModelManager with directory: %s (variant=%q, onnx=%t, regex=%t)", modelDir, cfg.ModelVariant, onnxEnabled, enabled[config.DetectorTypeRegex])
-	modelManager, err = piiServices.NewModelManager(modelDir, onnxEnabled)
+	log.Printf("[Handler] Initializing ModelManager with directory: %s (variant=%q, onnx=%t, regex=%t, structured=%t)", modelDir, cfg.ModelVariant, onnxEnabled, enabled[config.DetectorTypeRegex], enabled[config.DetectorTypeStructured])
+	var extra []pii.Detector
+	if enabled[config.DetectorTypeStructured] {
+		extra = append(extra, pii.NewStructuredDetector())
+	}
+	modelManager, err = piiServices.NewModelManager(modelDir, onnxEnabled, extra...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize model manager: %w", err)
 	}

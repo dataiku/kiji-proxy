@@ -551,6 +551,31 @@ func TestHandlePIIEntities_UnavailableModelReturnsEmptyLabels(t *testing.T) {
 	}
 }
 
+// With the structured detector running, an unavailable model must behave as it
+// does without it: model labels can still be disabled, and the incomplete label
+// list is not offered (the UI's "Deselect all" would replace the saved
+// selection with just those labels).
+func TestPIIProfiles_UnavailableModelWithStructuredDetector(t *testing.T) {
+	s := newTestServer(t, func(cfg *config.Config) {
+		cfg.Detectors = []string{config.DetectorTypeONNX, config.DetectorTypeRegex, config.DetectorTypeStructured}
+	})
+	rec := httptest.NewRecorder()
+	s.handlePIIProfiles(rec, httptest.NewRequest(http.MethodPut, piiProfilesPath+"/"+s.handler.Profiles().DefaultID(), strings.NewReader(`{"name":"Default","confidence":0.25,"disabled_entities":["SURNAME"]}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status: %d body: %s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	s.handlePIIEntities(rec, httptest.NewRequest(http.MethodGet, "/api/pii/entities", nil))
+	var body struct {
+		Available []string `json:"available"`
+	}
+	decodeJSON(t, rec, &body)
+	if len(body.Available) != 0 {
+		t.Fatalf("available: %v", body.Available)
+	}
+}
+
 func TestHandlePIIEntities_PostNotAllowed(t *testing.T) {
 	s := newTestServer(t)
 	rec := httptest.NewRecorder()

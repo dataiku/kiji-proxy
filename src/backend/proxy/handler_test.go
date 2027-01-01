@@ -47,6 +47,10 @@ func (p *mockDetectorProvider) GetDetectorWith(_ ...pii.Detector) (pii.Detector,
 	return p.detector, nil
 }
 
+func (p *mockDetectorProvider) EntityTypes() ([]string, error) {
+	return p.detector.EntityTypes(), nil
+}
+
 // mockLoggingDB implements piiServices.LoggingDB for testing
 type mockLoggingDB struct {
 	logs      []mockLogEntry
