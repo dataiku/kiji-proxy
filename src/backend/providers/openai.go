@@ -26,6 +26,8 @@ const (
 	// be intercepted/masked — everything else on that host (the streaming MCP
 	// transport, model refresh, telemetry) must be passed through verbatim.
 	ProviderSubpathCodexResponses string = "/backend-api/codex/responses"
+
+	messageContentKey = "content"
 )
 
 // reasoningModelFamilies lists OpenAI model family prefixes that require the
@@ -175,8 +177,8 @@ func convertResponsesToChat(data map[string]interface{}) map[string]interface{} 
 
 	if instructions, ok := data["instructions"].(string); ok && instructions != "" {
 		messages = append(messages, map[string]interface{}{
-			"role":    "system",
-			"content": instructions,
+			"role":            "system",
+			messageContentKey: instructions,
 		})
 	}
 	delete(out, "instructions")
@@ -184,8 +186,8 @@ func convertResponsesToChat(data map[string]interface{}) map[string]interface{} 
 	switch input := data["input"].(type) {
 	case string:
 		messages = append(messages, map[string]interface{}{
-			"role":    "user",
-			"content": input,
+			"role":            "user",
+			messageContentKey: input,
 		})
 	case []interface{}:
 		messages = append(messages, input...)

@@ -51,9 +51,37 @@ func (p *MistralProvider) ExtractRequestText(data map[string]interface{}) (strin
 		if !ok {
 			continue
 		}
-		writeChatContentText(&result, msgMap["content"])
+		writeMistralContentText(&result, msgMap["content"])
 	}
 	return result.String(), nil
+}
+
+func writeMistralContentText(result *strings.Builder, content interface{}) {
+	switch c := content.(type) {
+	case string:
+		result.WriteString(c + "\n")
+	case []interface{}:
+		for _, part := range c {
+			partMap, ok := part.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			if text, ok := partMap["text"].(string); ok {
+				result.WriteString(text + "\n")
+			}
+			if thinkingParts, ok := partMap["thinking"].([]interface{}); ok {
+				for _, tp := range thinkingParts {
+					tpMap, ok := tp.(map[string]interface{})
+					if !ok {
+						continue
+					}
+					if text, ok := tpMap["text"].(string); ok {
+						result.WriteString(text + "\n")
+					}
+				}
+			}
+		}
+	}
 }
 
 func (p *MistralProvider) ExtractResponseText(data map[string]interface{}) (string, error) {
@@ -71,9 +99,7 @@ func (p *MistralProvider) ExtractResponseText(data map[string]interface{}) (stri
 		if !ok {
 			continue
 		}
-		if content, ok := message["content"].(string); ok {
-			result.WriteString(content + "\n")
-		}
+		writeMistralContentText(&result, message["content"])
 	}
 
 	return result.String(), nil
@@ -95,9 +121,30 @@ func (p *MistralProvider) CreateMaskedRequest(maskedRequest map[string]interface
 			continue
 		}
 		maskChatMessageContent(msgMap, maskPIIInText, maskedToOriginal, &entities)
+		maskMistralThinking(msgMap["content"], maskPIIInText, maskedToOriginal, &entities)
 	}
 
 	return maskedToOriginal, &entities, nil
+}
+
+// maskMistralThinking masks the nested text of "thinking" content parts, in
+// place. RestoreMaskedResponse puts the original PII back there, so a client
+// that replays the assistant message would otherwise send it unmasked.
+func maskMistralThinking(content interface{}, maskPIIInText maskPIIInTextType, maskedToOriginal map[string]string, entities *[]pii.Entity) {
+	parts, ok := content.([]interface{})
+	if !ok {
+		return
+	}
+	for _, part := range parts {
+		partMap, ok := part.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		// "thinking" is itself an array of content parts.
+		if thinking, ok := partMap["thinking"].([]interface{}); ok {
+			maskChatMessageContent(map[string]interface{}{messageContentKey: thinking}, maskPIIInText, maskedToOriginal, entities)
+		}
+	}
 }
 
 //nolint:dupl
@@ -107,6 +154,19 @@ func (p *MistralProvider) RestoreMaskedResponse(maskedResponse map[string]interf
 	if !ok || len(choices) == 0 {
 		return fmt.Errorf("no choices in Mistral response")
 	}
+
+	restoreText := func(content string) string {
+		restoredContent := restorePII(content, maskedToOriginal)
+		if restoredContent != content && getLogResponses() {
+			log.Printf("PII restored in response content")
+			if getLogVerbose() {
+				log.Printf("Original response content: %s", content)
+				log.Printf("Restored response content: %s", restoredContent)
+			}
+		}
+		return restoredContent
+	}
+	addNotice := getAddProxyNotice()
 
 	err := fmt.Errorf("no PII to reverse in Mistral response 'choices' field")
 	for i := range choices {
@@ -118,30 +178,49 @@ func (p *MistralProvider) RestoreMaskedResponse(maskedResponse map[string]interf
 			continue
 		}
 
-		content, ok := message["content"].(string)
-		if !ok {
+		switch content := message["content"].(type) {
+		case string:
+			// Reverse the PII in the 'content' of the current 'choice'
+			restored := restoreText(content)
+			if addNotice {
+				restored += interceptionNotice
+			}
+			message["content"] = restored
+			err = nil
+		case []interface{}:
+			var lastTextPart map[string]interface{}
+			for _, part := range content {
+				partMap, ok := part.(map[string]interface{})
+				if !ok {
+					continue
+				}
+				if text, ok := partMap["text"].(string); ok {
+					partMap["text"] = restoreText(text)
+					lastTextPart = partMap
+					err = nil
+				}
+				if thinkingParts, ok := partMap["thinking"].([]interface{}); ok {
+					for _, tp := range thinkingParts {
+						tpMap, ok := tp.(map[string]interface{})
+						if !ok {
+							continue
+						}
+						if text, ok := tpMap["text"].(string); ok {
+							tpMap["text"] = restoreText(text)
+							err = nil
+						}
+					}
+				}
+			}
+			if addNotice && lastTextPart != nil {
+				if text, ok := lastTextPart["text"].(string); ok {
+					lastTextPart["text"] = text + interceptionNotice
+				}
+			}
+		default:
 			log.Printf("No content in message, continuing to next 'choice'.")
 			continue
 		}
-
-		// Reverse the PII in the 'content' of the current 'choice'
-		restoredContent := restorePII(content, maskedToOriginal)
-		if restoredContent != content && getLogResponses() {
-			log.Printf("PII restored in response content")
-			if getLogVerbose() {
-				log.Printf("Original response content: %s", content)
-				log.Printf("Restored response content: %s", restoredContent)
-			}
-		}
-
-		// Optionally add proxy notice
-		if getAddProxyNotice() {
-			restoredContent += interceptionNotice
-		}
-
-		// Replace masked content by reversedContent in 'maskedResponse'
-		message["content"] = restoredContent
-		err = nil
 	}
 
 	return err
