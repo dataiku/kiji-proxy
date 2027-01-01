@@ -125,14 +125,18 @@ echo -e "${BLUE}🔍 Verifying binary embeds...${NC}"
 # Run the binary with a timeout to check if it starts
 cd "$EXTRACTED_DIR"
 
-# Set library path
-export LD_LIBRARY_PATH="$(pwd)/lib:$LD_LIBRARY_PATH"
+# Start it the way systemd does: from / and with its own data directory. The
+# package must not depend on the directory it is started from.
+PACKAGE_ROOT="$(pwd)"
+export LD_LIBRARY_PATH="$PACKAGE_ROOT/lib:$LD_LIBRARY_PATH"
+export KIJI_DATA_PATH="$PACKAGE_ROOT/data"
+MODEL_DIR="$KIJI_DATA_PATH/model/quantized"
 
 # Start the binary with a hard timeout cap, poll for extraction completion.
 # The cap also has to cover the web UI HTTP check below, so allow extra headroom.
 echo -e "${YELLOW}Starting binary (waiting for model extraction to complete, 30s max)...${NC}"
 EXTRACTION_START=$SECONDS
-timeout 30s ./bin/kiji-proxy > /tmp/kiji-verify.log 2>&1 &
+(cd / && exec timeout 30s "$PACKAGE_ROOT/bin/kiji-proxy") > /tmp/kiji-verify.log 2>&1 &
 BINARY_PID=$!
 
 # Exit early once extraction is confirmed; timeout kills the process at 10s if something hangs
@@ -177,8 +181,20 @@ if ps -p $BINARY_PID > /dev/null 2>&1; then
                 echo -e "${RED}✗${NC} / did not return the expected web UI HTML"
                 ((++CHECKS_FAILED))
             fi
+
+            # Only the model detects names, so this fails if it didn't load.
+            if curl -fsS http://localhost:8080/api/pii/check -H 'Content-Type: application/json' \
+                -d '{"message":"My name is Jonas Weber."}' 2>/dev/null | grep -q '"label":"SURNAME"'; then
+                echo -e "${GREEN}✓${NC} Model detects a name"
+                ((++CHECKS_PASSED))
+            else
+                echo -e "${RED}✗${NC} Model did not detect a name"
+                ((++CHECKS_FAILED))
+            fi
         else
-            echo -e "${YELLOW}⚠${NC}  Server did not become ready in time; skipping UI HTTP check"
+            # /health also fails while the model is unhealthy.
+            echo -e "${RED}✗${NC} Server did not become healthy in time"
+            ((++CHECKS_FAILED))
         fi
     else
         echo -e "${YELLOW}⚠${NC}  curl not available, skipping UI HTTP check"
@@ -247,10 +263,10 @@ if [ -f /tmp/kiji-verify.log ]; then
     echo ""
     echo -e "${BLUE}🔍 Checking extracted files on disk...${NC}"
 
-    if [ -d "model/quantized" ]; then
+    if [ -d "$MODEL_DIR" ]; then
         for file in "${TOKENIZER_FILES[@]}"; do
-            if [ -f "model/quantized/$file" ]; then
-                SIZE=$(stat -c%s "model/quantized/$file" 2>/dev/null || stat -f%z "model/quantized/$file" 2>/dev/null || echo "unknown")
+            if [ -f "$MODEL_DIR/$file" ]; then
+                SIZE=$(stat -c%s "$MODEL_DIR/$file" 2>/dev/null || stat -f%z "$MODEL_DIR/$file" 2>/dev/null || echo "unknown")
                 echo -e "${GREEN}✓${NC} model/quantized/$file (size: $SIZE bytes)"
                 ((++CHECKS_PASSED))
             else
