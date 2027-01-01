@@ -168,6 +168,7 @@ func run(configPath *string) error {
 			// ModelManager loads the embedded variant rather than whatever the
 			// (possibly empty) ONNXModelDirectory defaults to.
 			cfg.ONNXModelDirectory = modelDir
+			cfg.EmbeddedModel = true
 		}
 
 		srv, err = server.NewServerWithEmbedded(cfg, uiFiles, modelFiles, version)

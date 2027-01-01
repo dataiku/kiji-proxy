@@ -169,11 +169,7 @@ echo ""
 echo "📦 Step 3: Copying model files for embedding..."
 echo "-----------------------------------------------"
 
-# Copy model files to backend for embedding
-echo "Copying model files to backend..."
-rm -rf src/backend/model/quantized
-mkdir -p src/backend/model
-cp -r model/quantized src/backend/model/
+make stage-model
 echo "✅ Model files copied to backend"
 
 echo ""

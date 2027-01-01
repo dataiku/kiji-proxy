@@ -245,6 +245,8 @@ if [ -f /tmp/kiji-verify.log ]; then
         "tokenizer_config.json"
         "label_mappings.json"
         "model.onnx"
+        "model.onnx.data"
+        "crf_transitions.json"
     )
 
     for file in "${TOKENIZER_FILES[@]}"; do
