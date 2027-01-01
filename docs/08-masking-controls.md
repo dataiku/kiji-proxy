@@ -272,7 +272,7 @@ To add deterministic detection of email addresses, payment cards and IBANs acros
 - **CREDITCARDNUMBER** covers Visa, Mastercard, American Express, JCB, Discover (6011 and 65) and UnionPay numbers with a valid Luhn checksum.
 - **IBAN** uses [SWIFT country lengths](https://www.swift.com/standards/data-standards/iban-international-bank-account-number) and a mod-97 checksum for AT, BE, CH, DE, ES, FR, GB, IE, IT, NL and PT.
 
-Card numbers and IBANs may contain spaces, hyphens and typographic dashes. Rule hits have confidence 1.0, follow profile exclusions and merge with overlapping model predictions like any other match. Invalid checksums and unsupported formats can still be detected by the model. A valid checksum does not confirm that an account is active.
+Card numbers and IBANs may contain spaces and hyphens. Rule hits have confidence 1.0, follow profile exclusions and merge with overlapping model predictions like any other match. Invalid checksums and unsupported formats can still be detected by the model. A valid checksum does not confirm that an account is active.
 
 ---
 

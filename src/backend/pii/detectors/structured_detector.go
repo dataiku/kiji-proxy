@@ -86,7 +86,7 @@ func (d *StructuredDetector) Detect(ctx context.Context, input DetectorInput) (D
 			continue
 		}
 		r, size := utf8.DecodeRuneInString(text[i:])
-		word := isIdentifierRune(r)
+		word := isWordRune(r)
 		if word && !prevWord {
 			label, end := "IBAN", ibanEnd(text, i)
 			if end == 0 && !isFraction(text, i) {
@@ -97,7 +97,7 @@ func (d *StructuredDetector) Detect(ctx context.Context, input DetectorInput) (D
 				covered = end
 			}
 		}
-		prevWord = word && !isEscapeLetter(text, i)
+		prevWord = word
 		i += size
 	}
 	entities = enabledEntities(entities, input.DisabledEntities)
@@ -162,23 +162,11 @@ func isWordRune(r rune) bool {
 	return r == '_' || unicode.IsDigit(r) || unicode.Is(unicode.Latin, r)
 }
 
-// isIdentifierRune is isWordRune without the underscore, which often touches a
-// card or IBAN, as in card_4111111111111111 or Markdown emphasis.
-func isIdentifierRune(r rune) bool { return r != '_' && isWordRune(r) }
-
-// isEscapeLetter reports whether the character at i completes an escape sequence
-// such as \n in JSON or source code, so it does not belong to what follows.
-func isEscapeLetter(s string, i int) bool {
-	return i > 0 && s[i-1] == '\\' && (s[i] == 'n' || s[i] == 'r' || s[i] == 't')
-}
-
-// skipSeparator returns the offset after one space, hyphen or dash at i,
-// if there is one. Word processors and PDFs often use the typographic forms.
+// skipSeparator returns the offset after one space or hyphen at i, if there is one.
 func skipSeparator(s string, i int) int {
 	r, size := utf8.DecodeRuneInString(s[i:])
 	switch r {
-	case ' ', '\u00a0', '\u2007', '\u2009', '\u202f', '\u3000',
-		'-', '\u2010', '\u2011', '\u2012', '\u2013', '\u2212', '－':
+	case ' ', '-', '\u00a0', '\u202f', '\u3000', '－':
 		return i + size
 	}
 	return i
@@ -205,22 +193,13 @@ func isDigit[T byte | rune](c T) bool { return c >= '0' && c <= '9' }
 // atBoundary reports whether an identifier ending at i is not cut short.
 func atBoundary(s string, i int) bool {
 	r, _ := utf8.DecodeRuneInString(s[i:])
-	return !isIdentifierRune(r)
+	return !isWordRune(r)
 }
 
-// isFraction reports whether an unbroken run of digits at i, long enough for a
-// card, follows a decimal point, as in 0.4532015112830366. A grouped number, as in
-// "1.4111 1111 1111 1111", is not a fraction but a card after a list number. A comma
-// is not treated as a decimal point because it separates CSV fields.
+// isFraction reports whether the digits at i follow a decimal point, as in
+// 0.4532015112830366. A comma is not treated as one because it separates CSV fields.
 func isFraction(s string, i int) bool {
-	if i < 2 || s[i-1] != '.' || !isDigit(s[i-2]) {
-		return false
-	}
-	end := i
-	for end < len(s) && end-i < minCardLen && isDigit(s[end]) {
-		end++
-	}
-	return end-i == minCardLen
+	return i >= 2 && s[i-1] == '.' && s[i-2] >= '0' && s[i-2] <= '9'
 }
 
 // cardEnd returns the end of the longest valid card number starting at i, or 0.
