@@ -3,6 +3,8 @@ package proxy
 import (
 	"bytes"
 	"encoding/json"
+
+	"github.com/dataiku/kiji-proxy/src/backend/processor"
 )
 
 // Anthropic content_block_delta payload types.
@@ -21,6 +23,7 @@ type anthropicCodec struct {
 	restoreCore
 	carry map[int]string // un-emitted RAW (pre-restore) tail per content-block index
 	kind  map[int]string // delta type per index ("text_delta" / "input_json_delta")
+	left  map[int]*processor.Boundary
 }
 
 func newAnthropicCodec(mapping map[string]string) *anthropicCodec {
@@ -28,7 +31,17 @@ func newAnthropicCodec(mapping map[string]string) *anthropicCodec {
 		restoreCore: newRestoreCore(mapping),
 		carry:       map[int]string{},
 		kind:        map[int]string{},
+		left:        map[int]*processor.Boundary{},
 	}
+}
+
+// boundary returns the word-boundary state of a content block, kept even while
+// the block has no held tail.
+func (s *anthropicCodec) boundary(index int) *processor.Boundary {
+	if s.left[index] == nil {
+		s.left[index] = &processor.Boundary{}
+	}
+	return s.left[index]
 }
 
 // transformEvent rewrites a single, complete SSE event (the raw lines up to and
@@ -78,7 +91,7 @@ func (s *anthropicCodec) transformEvent(lines [][]byte) []byte {
 		jsonCtx := evt.Delta.Type == deltaTypeInputJSON
 		// The carry holds RAW (pre-restore) text: restored output is emitted
 		// once and never rescanned, so restoration cannot chain across deltas.
-		emit, hold := s.streamRestore(s.carry[evt.Index]+raw, jsonCtx)
+		emit, hold := s.streamRestore(s.carry[evt.Index]+raw, jsonCtx, s.boundary(evt.Index))
 		s.carry[evt.Index] = hold
 		// Rewrite only the data: line; keep the original event:/blank lines.
 		out := make([][]byte, len(lines))
@@ -90,11 +103,12 @@ func (s *anthropicCodec) transformEvent(lines [][]byte) []byte {
 		var out []byte
 		if tail := s.carry[evt.Index]; tail != "" {
 			kind := s.kind[evt.Index]
-			restored := s.flushCarry(tail, kind == deltaTypeInputJSON)
+			restored := s.flushCarry(tail, kind == deltaTypeInputJSON, *s.boundary(evt.Index))
 			out = append(out, deltaEvent(evt.Index, kind, restored)...)
 			delete(s.carry, evt.Index)
 			delete(s.kind, evt.Index)
 		}
+		delete(s.left, evt.Index) // the block ended
 		return append(out, concatLines(lines)...)
 
 	default:
@@ -111,7 +125,7 @@ func (s *anthropicCodec) flushTail() []byte {
 			continue
 		}
 		kind := s.kind[idx]
-		restored := s.flushCarry(tail, kind == deltaTypeInputJSON)
+		restored := s.flushCarry(tail, kind == deltaTypeInputJSON, *s.boundary(idx))
 		out = append(out, deltaEvent(idx, kind, restored)...)
 	}
 	s.carry = map[int]string{}

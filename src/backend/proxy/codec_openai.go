@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/dataiku/kiji-proxy/src/backend/processor"
 )
 
 // openaiCodec restores masked PII inside an OpenAI Responses-API SSE stream
@@ -27,6 +29,7 @@ type openaiCodec struct {
 	restoreCore
 	carry map[string]string // un-emitted RAW (pre-restore) tail per channel
 	kind  map[string]string // delta event type per channel, for tail-flush framing
+	left  map[string]*processor.Boundary
 }
 
 func newOpenAICodec(mapping map[string]string) *openaiCodec {
@@ -34,7 +37,17 @@ func newOpenAICodec(mapping map[string]string) *openaiCodec {
 		restoreCore: newRestoreCore(mapping),
 		carry:       map[string]string{},
 		kind:        map[string]string{},
+		left:        map[string]*processor.Boundary{},
 	}
+}
+
+// boundary returns the word-boundary state of a channel, kept even while the
+// channel has no held tail.
+func (c *openaiCodec) boundary(key string) *processor.Boundary {
+	if c.left[key] == nil {
+		c.left[key] = &processor.Boundary{}
+	}
+	return c.left[key]
 }
 
 // argumentsChannel reports whether an event type carries a fragment of a JSON
@@ -92,7 +105,7 @@ func (c *openaiCodec) transformEvent(lines [][]byte) []byte {
 		c.kind[key] = typ
 		// The carry holds RAW (pre-restore) text: restored output is emitted
 		// once and never rescanned, so restoration cannot chain across deltas.
-		emit, hold := c.streamRestore(c.carry[key]+delta, argumentsChannel(typ))
+		emit, hold := c.streamRestore(c.carry[key]+delta, argumentsChannel(typ), c.boundary(key))
 		c.carry[key] = hold
 		obj[jsonKeyDelta] = emit
 		return rewriteDataLine(lines, dataIdx, obj)
@@ -102,11 +115,12 @@ func (c *openaiCodec) transformEvent(lines [][]byte) []byte {
 		// Flush any held-back delta tail as a synthetic delta so incremental
 		// renderers see the complete text before the terminating .done event.
 		if tail := c.carry[key]; tail != "" {
-			restored := c.flushCarry(tail, argumentsChannel(c.kind[key]))
+			restored := c.flushCarry(tail, argumentsChannel(c.kind[key]), *c.boundary(key))
 			out = append(out, c.tailDeltaEvent(typ, key, obj, restored)...)
 			delete(c.carry, key)
 			delete(c.kind, key)
 		}
+		delete(c.left, key) // the channel ended
 		// Restore the full values the event repeats, including nested copies:
 		// content_part.done nests part.text, output_item.done nests
 		// item.content[].text, and response.completed nests the whole response
@@ -139,7 +153,7 @@ func (c *openaiCodec) transformChatChunk(obj map[string]interface{}) bool {
 		if delta != nil {
 			if content, ok := delta[jsonKeyContent].(string); ok && content != "" {
 				c.masked.WriteString(content)
-				emit, hold := c.streamRestore(c.carry[key]+content, false)
+				emit, hold := c.streamRestore(c.carry[key]+content, false, c.boundary(key))
 				c.carry[key] = hold
 				delta[jsonKeyContent] = emit
 				changed = true
@@ -158,7 +172,7 @@ func (c *openaiCodec) transformChatChunk(obj map[string]interface{}) bool {
 					if args, ok := fn["arguments"].(string); ok && args != "" {
 						c.masked.WriteString(args)
 						tcKey := fmt.Sprintf("chat:%d:tc:%d", int(idx), int(ti))
-						emit, hold := c.streamRestore(c.carry[tcKey]+args, true)
+						emit, hold := c.streamRestore(c.carry[tcKey]+args, true, c.boundary(tcKey))
 						c.carry[tcKey] = hold
 						fn["arguments"] = emit
 						changed = true
@@ -176,7 +190,7 @@ func (c *openaiCodec) transformChatChunk(obj map[string]interface{}) bool {
 					chm[jsonKeyDelta] = delta
 				}
 				s, _ := delta[jsonKeyContent].(string)
-				delta[jsonKeyContent] = s + c.flushCarry(tail, false)
+				delta[jsonKeyContent] = s + c.flushCarry(tail, false, *c.boundary(key))
 				changed = true
 			}
 		}
@@ -195,7 +209,7 @@ func (c *openaiCodec) flushTail() []byte {
 		}
 		kind := c.kind[key]
 		if kind != "" {
-			restored := c.flushCarry(tail, argumentsChannel(kind))
+			restored := c.flushCarry(tail, argumentsChannel(kind), *c.boundary(key))
 			d := map[string]interface{}{jsonKeyType: kind, jsonKeyDelta: restored}
 			b, _ := json.Marshal(d)
 			out = append(out, []byte("event: "+kind+"\n")...)
@@ -210,7 +224,7 @@ func (c *openaiCodec) flushTail() []byte {
 		if _, err := fmt.Sscanf(key, "chat:%d", &idx); err != nil || strings.Contains(key, ":tc:") {
 			continue
 		}
-		restored := c.flushCarry(tail, false)
+		restored := c.flushCarry(tail, false, *c.boundary(key))
 		chunk := map[string]interface{}{
 			"object": "chat.completion.chunk",
 			"choices": []interface{}{map[string]interface{}{

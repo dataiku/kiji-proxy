@@ -289,3 +289,39 @@ func jsonEqual(t *testing.T, a, b string) bool {
 	bBytes, _ := json.Marshal(bv)
 	return string(aBytes) == string(bBytes)
 }
+
+// A dummy that also occurs inside an ordinary word must not be "restored"
+// there: with the dummy "Li" for the real surname "Wong", the model's "Linux"
+// must stay "Linux", while a standalone "Li" is still restored.
+func TestRestorePII_WordBoundaries(t *testing.T) {
+	rp := &ResponseProcessor{}
+	mapping := map[string]string{"Li": "Wong", "(555)": "(999)"}
+	tests := []struct{ name, in, want string }{
+		{"prefix of word", "I run Linux.", "I run Linux."},
+		{"suffix of word", "The Kili trail", "The Kili trail"},
+		{"standalone", "Hello Li, welcome.", "Hello Wong, welcome."},
+		{"start and end of text", "Li", "Wong"},
+		{"punctuation adjacent", "(Li), Li.", "(Wong), Wong."},
+		{"digit adjacent", "Li2 and 2Li", "Li2 and 2Li"},
+		{"non-word edge dummy inside text", "x(555)x", "x(999)x"},
+		{"unicode letter adjacent", "Lié and éLi", "Lié and éLi"},
+		{"escaped letter adjacent", `{"a":"Li\u00e9"}`, `{"a":"Li\u00e9"}`},
+		{"escaped punctuation adjacent", `{"a":"Li\u002c Li\n"}`, `{"a":"Wong\u002c Wong\n"}`},
+		{"backslash that is no JSON escape", `C:\Li\Docs C:\Li\users Li\u00`, `C:\Wong\Docs C:\Wong\users Wong\u00`},
+	}
+	for _, tt := range tests {
+		if got := rp.RestorePII(tt.in, mapping); got != tt.want {
+			t.Errorf("%s: RestorePII(%q) = %q, want %q", tt.name, tt.in, got, tt.want)
+		}
+	}
+}
+
+// When the longest dummy is rejected by a boundary, a shorter one that is
+// properly delimited must still match.
+func TestRestorePII_ShorterMatchWhenLongerBlocked(t *testing.T) {
+	rp := &ResponseProcessor{}
+	mapping := map[string]string{"Li": "Wong", "Lin": "Chen"}
+	if got, want := rp.RestorePII("Lin and Linx", mapping), "Chen and Linx"; got != want {
+		t.Errorf("RestorePII = %q, want %q", got, want)
+	}
+}

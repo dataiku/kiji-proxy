@@ -139,14 +139,14 @@ type streamCodec interface {
 // accumulated for audit logging. Codecs embed it so they only implement their
 // own event grammar.
 type restoreCore struct {
-	keys         []string          // dummy values, longest-first
-	vals         map[string]string // dummy → original
-	jsonVals     map[string]string // dummy → original, JSON-string-escaped
-	replacer     *strings.Replacer // single-pass plain restorer (audit / final flush)
-	jsonReplacer *strings.Replacer // single-pass restorer with JSON-escaped originals
-	keep         int               // longest dummy length - 1 (max possible hold-back)
-	restored     strings.Builder   // transformed deltas/tails, excluding repeated done payloads
-	masked       strings.Builder   // raw model output (pre-restore), accumulated for logging
+	keys         []string            // dummy values, longest-first
+	vals         map[string]string   // dummy → original
+	jsonVals     map[string]string   // dummy → original, JSON-string-escaped
+	replacer     *processor.Restorer // single-pass plain restorer (audit / final flush)
+	jsonReplacer *processor.Restorer // single-pass restorer with JSON-escaped originals
+	keep         int                 // longest dummy length - 1 (max possible hold-back)
+	restored     strings.Builder     // transformed deltas/tails, excluding repeated done payloads
+	masked       strings.Builder     // raw model output (pre-restore), accumulated for logging
 }
 
 // jsonEscapeString returns s escaped as JSON string content (without the
@@ -219,8 +219,12 @@ func (c *restoreCore) restoreJSON(text string) string {
 // is a proper prefix of some dummy (a placeholder possibly still arriving) or
 // an incomplete trailing UTF-8 rune is withheld, and text is only ever split on
 // rune boundaries so multi-byte characters are never corrupted.
-func (c *restoreCore) streamRestore(buf string, jsonCtx bool) (emit, hold string) {
+//
+// left is the channel's word-boundary state: on entry it describes the raw text
+// already consumed before buf, on return the raw text consumed before hold.
+func (c *restoreCore) streamRestore(buf string, jsonCtx bool, left *processor.Boundary) (emit, hold string) {
 	defer func() { c.restored.WriteString(emit) }()
+	rs := c.replacer
 	vals := c.vals
 	if jsonCtx {
 		vals = c.jsonVals
@@ -236,17 +240,17 @@ func (c *restoreCore) streamRestore(buf string, jsonCtx bool) (emit, hold string
 				return out.String(), rest
 			}
 		}
-		// Complete dummy at this position: emit its original (longest wins).
-		matched := false
-		for _, k := range c.keys {
-			if strings.HasPrefix(rest, k) {
-				out.WriteString(vals[k])
-				i += len(k)
-				matched = true
-				break
-			}
+		// Complete dummy at this position, delimited by non-word characters:
+		// emit its original (longest wins). A dummy ending in a word character
+		// at the end of the buffer (or before a cut-off escape) waits for more.
+		k, st := rs.Match(rest, left.Word(), false)
+		if st == processor.Undecided {
+			return out.String(), rest
 		}
-		if matched {
+		if st == processor.Matched {
+			out.WriteString(vals[k])
+			left.Advance(k)
+			i += len(k)
 			continue
 		}
 		// No match: emit one rune. An incomplete trailing rune (a multi-byte
@@ -256,6 +260,7 @@ func (c *restoreCore) streamRestore(buf string, jsonCtx bool) (emit, hold string
 			return out.String(), rest
 		}
 		out.WriteString(rest[:size])
+		left.Advance(rest[:size])
 		i += size
 	}
 	return out.String(), ""
@@ -264,12 +269,12 @@ func (c *restoreCore) streamRestore(buf string, jsonCtx bool) (emit, hold string
 // flushCarry restores a raw held-back tail in full — used when its channel
 // terminates (content_block_stop / *.done / stream EOF) and no more input can
 // complete a partial placeholder.
-func (c *restoreCore) flushCarry(raw string, jsonCtx bool) string {
+func (c *restoreCore) flushCarry(raw string, jsonCtx bool, left processor.Boundary) string {
 	var emitted string
 	if jsonCtx {
-		emitted = c.restoreJSON(raw)
+		emitted = c.jsonReplacer.ReplaceAfter(raw, left)
 	} else {
-		emitted = c.restore(raw)
+		emitted = c.replacer.ReplaceAfter(raw, left)
 	}
 	c.restored.WriteString(emitted)
 	return emitted
