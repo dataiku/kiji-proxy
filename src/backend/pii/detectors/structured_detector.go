@@ -3,15 +3,17 @@ package pii
 import (
 	"context"
 	"math/big"
+	"regexp"
 	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf8"
 )
 
-// StructuredDetector recognizes payment card numbers and IBANs. Only identifiers
-// with a checksum belong here: anything that needs surrounding words to be
-// recognized is the model's job.
+// StructuredDetector recognizes email addresses, payment card numbers and IBANs.
+// Only identifiers that can be confirmed from their own characters belong here,
+// by an unmistakable format or a checksum. Anything that needs surrounding words
+// to be recognized is the model's job.
 type StructuredDetector struct {
 	mu        sync.RWMutex
 	threshold float64
@@ -22,13 +24,17 @@ const (
 	maxCardLen = 19
 )
 
+// emailAddressPattern is the usual practical email pattern, extended to accented Latin
+// letters. Quoted local parts and other rare RFC 5322 forms are left to the model.
+var emailAddressPattern = regexp.MustCompile(`[\p{Latin}0-9_][\p{Latin}0-9._%+'-]*@(?:[\p{Latin}0-9-]+\.)+\p{Latin}{2,}`)
+
 // ibanLengths holds selected country lengths from the SWIFT IBAN registry.
 var ibanLengths = map[string]int{"AT": 20, "BE": 16, "CH": 21, "DE": 22, "ES": 24, "FR": 27, "GB": 22, "IE": 22, "IT": 27, "NL": 18, "PT": 25}
 
 func NewStructuredDetector() *StructuredDetector { return &StructuredDetector{} }
 func (*StructuredDetector) GetName() string      { return "structured_detector" }
 func (*StructuredDetector) EntityTypes() []string {
-	return []string{"CREDITCARDNUMBER", "IBAN"}
+	return []string{"CREDITCARDNUMBER", "EMAIL", "IBAN"}
 }
 func (*StructuredDetector) Close() error { return nil }
 func (d *StructuredDetector) SetEntityConfidenceThreshold(t float64) {
@@ -37,7 +43,8 @@ func (d *StructuredDetector) SetEntityConfidenceThreshold(t float64) {
 	d.threshold = t
 }
 
-// Detect reports every checksum-valid card number and IBAN with confidence 1.
+// Detect reports every email address and every checksum-valid card number and IBAN
+// with confidence 1.
 func (d *StructuredDetector) Detect(ctx context.Context, input DetectorInput) (DetectorOutput, error) {
 	if err := ctx.Err(); err != nil {
 		return DetectorOutput{}, err
@@ -51,6 +58,9 @@ func (d *StructuredDetector) Detect(ctx context.Context, input DetectorInput) (D
 	}
 
 	var entities []Entity
+	for _, span := range emailAddressPattern.FindAllStringIndex(text, -1) {
+		entities = append(entities, Entity{Text: text[span[0]:span[1]], Label: "EMAIL", StartPos: span[0], EndPos: span[1], Confidence: 1})
+	}
 	prevWord := false
 	for i := 0; i < len(text); {
 		r, size := utf8.DecodeRuneInString(text[i:])
@@ -69,13 +79,19 @@ func (d *StructuredDetector) Detect(ctx context.Context, input DetectorInput) (D
 		prevWord = word
 		i += size
 	}
-	return DetectorOutput{Text: text, Entities: enabledEntities(entities, input.DisabledEntities)}, nil
+	entities = enabledEntities(entities, input.DisabledEntities)
+	return DetectorOutput{
+		Text:       text,
+		Entities:   mergeChunkEntities([][]Entity{entities}, text),
+		Candidates: entities,
+	}, nil
 }
 
 // isWordRune reports whether r continues an identifier. Japanese, Chinese and
 // Korean text is written without spaces, so those letters count as boundaries.
+// An at sign does not, so digits in an email address are not read as a card.
 func isWordRune(r rune) bool {
-	return r == '_' || unicode.IsDigit(r) || unicode.Is(unicode.Latin, r)
+	return r == '_' || r == '@' || unicode.IsDigit(r) || unicode.Is(unicode.Latin, r)
 }
 
 // nextChar returns the uppercased ASCII letter or digit at i and the offset after

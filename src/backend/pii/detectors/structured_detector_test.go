@@ -12,10 +12,17 @@ func TestStructuredDetector(t *testing.T) {
 	type want = [][2]string
 	card := func(s string) [2]string { return [2]string{"CREDITCARDNUMBER", s} }
 	iban := func(s string) [2]string { return [2]string{"IBAN", s} }
+	email := func(s string) [2]string { return [2]string{"EMAIL", s} }
 	tests := []struct {
 		name, text string
 		want       want
 	}{
+		{"emails", "Email <new.user+tag@example.org>, HELP@mail.example.co.uk. Or 'o'brien@example.com'", want{email("new.user+tag@example.org"), email("HELP@mail.example.co.uk"), email("o'brien@example.com")}},
+		{"accented email", "L'adresse zoé@équipe.example.org", want{email("zoé@équipe.example.org")}},
+		{"email next to cjk", "連絡先：info@example.orgまで", want{email("info@example.org")}},
+		{"email with card digits", "4111111111111111@example.org", want{email("4111111111111111@example.org")}},
+		{"email lookalikes", "@mention; root@localhost; x@y; a@b.c; 5 @ 3.50; user at example.org", nil},
+		{"mixed order", "4111111111111111 a@example.org GB82WEST12345698765432", want{card("4111111111111111"), email("a@example.org"), iban("GB82WEST12345698765432")}},
 		{"networks", "Visa 4111 1111 1111 1111; AMEX 378282246310005; MC 5555-5555-5555-4444", want{card("4111 1111 1111 1111"), card("378282246310005"), card("5555-5555-5555-4444")}},
 		{"card then expiry", "4111 1111 1111 1111 12/27", want{card("4111 1111 1111 1111")}},
 		{"card then cvv", "4111111111111111 123", want{card("4111111111111111")}},
@@ -99,7 +106,7 @@ func TestStructuredDetectorControls(t *testing.T) {
 }
 
 func BenchmarkStructuredDetector(b *testing.B) {
-	input := DetectorInput{Text: strings.Repeat("Order 4111-1111 DE12 3456 x; ", 1000)}
+	input := DetectorInput{Text: strings.Repeat("Order 4111-1111 DE12 3456 x @y a.b.c-d; ", 1000)}
 	d := NewStructuredDetector()
 	for b.Loop() {
 		if _, err := d.Detect(b.Context(), input); err != nil {

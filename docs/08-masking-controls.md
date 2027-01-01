@@ -262,16 +262,17 @@ If a shorter inference fails, Kiji retries at 512 tokens. A successful retry kee
 
 Overlapping enabled detections are masked across their full combined extent, including nested and crossing matches. Adjacent matches remain separate. Profile exclusions apply before merging, so disabling a label cannot hide another enabled match.
 
-To add deterministic detection of payment cards and IBANs across all profiles, set the top-level `detectors` field in your proxy configuration and restart Kiji. The default remains `["onnx", "regex"]`.
+To add deterministic detection of email addresses, payment cards and IBANs across all profiles, set the top-level `detectors` field in your proxy configuration and restart Kiji. The default remains `["onnx", "regex"]`.
 
 ```json
 {"detectors": ["onnx", "regex", "structured"]}
 ```
 
+- **EMAIL** covers the common `name@example.org` form, including accented Latin letters.
 - **CREDITCARDNUMBER** covers Visa, Mastercard, American Express, JCB, Discover (6011 and 65) and UnionPay numbers with a valid Luhn checksum.
 - **IBAN** uses [SWIFT country lengths](https://www.swift.com/standards/data-standards/iban-international-bank-account-number) and a mod-97 checksum for AT, BE, CH, DE, ES, FR, GB, IE, IT, NL and PT.
 
-Both accept spaces and hyphens between characters. Rule hits have confidence 1.0, follow profile exclusions and merge with overlapping model predictions like any other match. Invalid checksums and unsupported formats can still be detected by the model. A valid checksum does not confirm that an account is active.
+Card numbers and IBANs may contain spaces and hyphens. Rule hits have confidence 1.0, follow profile exclusions and merge with overlapping model predictions like any other match. Invalid checksums and unsupported formats can still be detected by the model. A valid checksum does not confirm that an account is active.
 
 ---
 
