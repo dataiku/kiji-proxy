@@ -3,6 +3,7 @@ package pii
 import (
 	"context"
 	"regexp"
+	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf8"
@@ -24,10 +25,15 @@ const (
 )
 
 // emailAddressPattern is the usual practical email pattern, extended to accented
-// Latin letters. It is lenient about syntax and takes in the rest of the token,
-// as in user@example.com2, because rejecting or shortening a malformed address
-// would leave part of it visible.
-var emailAddressPattern = regexp.MustCompile(`[\p{Latin}0-9_][\p{Latin}0-9._%+'@-]*@(?:[\p{Latin}0-9-]+\.)+\p{Latin}{2,}(?:[_-]*[\p{Latin}0-9])*`)
+// Latin letters, combining marks, and every punctuation character RFC 5322 allows
+// unquoted in the local part except |, which is far more often a field separator,
+// as in id|name|tom@example.com. It is lenient about syntax and takes in the rest of
+// the token, as in user@example.com2, because rejecting or shortening a malformed
+// address would leave part of it visible. Several of those characters also join
+// an address to what precedes it, as in email=tom@example.com, so emailSpans
+// trims each match. Characters such as / and & are not accepted after an @, which
+// keeps a@x.com/b@y.com two addresses.
+var emailAddressPattern = regexp.MustCompile("[\\p{Latin}\\p{M}0-9.!#$%&'*+/=?^_`{}~-]+" + `(?:@[\p{Latin}\p{M}0-9._%+'-]*)*@(?:[\p{Latin}\p{M}0-9-]+\.)+(?:\p{Latin}\p{M}*){2,}(?:[_-]*[\p{Latin}\p{M}0-9])*`)
 
 // ibanLengths holds selected country lengths from the SWIFT IBAN registry.
 var ibanLengths = map[string]int{"AT": 20, "BE": 16, "CH": 21, "DE": 22, "ES": 24, "FR": 27, "GB": 22, "IE": 22, "IT": 27, "NL": 18, "PT": 25}
@@ -61,11 +67,16 @@ func (d *StructuredDetector) Detect(ctx context.Context, input DetectorInput) (D
 	var entities []Entity
 	var emails [][]int
 	if _, off := input.DisabledEntities["EMAIL"]; !off {
-		emails = emailAddressPattern.FindAllStringIndex(text, -1)
+		emails = emailSpans(text)
 	}
 	for _, span := range emails {
 		entities = append(entities, Entity{Text: text[span[0]:span[1]], Label: "EMAIL", StartPos: span[0], EndPos: span[1], Confidence: 1})
 	}
+	// A match may be a false start that overlaps the real identifier, as in
+	// "4 5555 5555 5555 4444", where the first 13 digits also pass as a Visa number.
+	// So keep scanning inside matches, and report any candidate that extends past
+	// them. mergeChunkEntities then masks the union.
+	covered := 0
 	prevWord := false
 	for i := 0; i < len(text); {
 		// Digits inside an email address are not a card of their own.
@@ -81,10 +92,9 @@ func (d *StructuredDetector) Detect(ctx context.Context, input DetectorInput) (D
 			if end == 0 && !isFraction(text, i) {
 				label, end = "CREDITCARDNUMBER", cardEnd(text, i)
 			}
-			if end > 0 {
+			if end > covered {
 				entities = append(entities, Entity{Text: text[i:end], Label: label, StartPos: i, EndPos: end, Confidence: 1})
-				i, prevWord = end, true
-				continue
+				covered = end
 			}
 		}
 		prevWord = word
@@ -96,6 +106,54 @@ func (d *StructuredDetector) Detect(ctx context.Context, input DetectorInput) (D
 		Entities:   mergeChunkEntities([][]Entity{entities}, text),
 		Candidates: entities,
 	}, nil
+}
+
+// emailSpans returns the offsets of every email address in text, without the key,
+// URL or opening punctuation the pattern may have matched in front of it.
+func emailSpans(text string) [][]int {
+	var spans [][]int
+	for _, m := range emailAddressPattern.FindAllStringIndex(text, -1) {
+		at := strings.LastIndexByte(text[:m[1]], '@')
+		local := trimEmailPrefix(text[m[0]:at])
+		local = strings.TrimLeftFunc(local, func(r rune) bool { return !isWordRune(r) })
+		if local != "" {
+			spans = append(spans, []int{at - len(local), m[1]})
+		}
+	}
+	return spans
+}
+
+// trimEmailPrefix removes a key or a path from the front of a local part. The same
+// text can be either syntax or a valid address, so it only cuts at a likely key or
+// path. Otherwise it keeps everything, because masking too much is better than
+// leaving part of an address visible:
+//   - = ends a key, as in email=tom, unless the key looks like part of an address:
+//     bounce+user=corp.com, bounces-12-user=corp.com or customer/department=shipping.
+//     After ? or &, or with leading hyphens as in --user-email=, it is always a key.
+//   - / ends a path if the text starts with a slash, as the rest of a URL does, or
+//     has several. A single one, as in dept/tom, is kept.
+//   - &, { and the others are kept, as in tom&jerry.
+func trimEmailPrefix(local string) string {
+	isPath := func(s string) bool { return strings.HasPrefix(s, "/") || strings.Count(s, "/") > 1 }
+	separators := "=&?"
+	if isPath(local) {
+		separators += "/"
+	}
+	for i := strings.LastIndexByte(local, '='); i >= 0; i = strings.LastIndexByte(local[:i], '=') {
+		start := strings.LastIndexAny(local[:i], separators) + 1
+		key := local[start:i]
+		inQuery := start > 0 && (local[start-1] == '?' || local[start-1] == '&')
+		inAddress := strings.ContainsAny(key, "+/") ||
+			strings.IndexByte(key, '-') > 0 && strings.Contains(local[i:], ".")
+		if inQuery || !inAddress {
+			local = local[i+1:]
+			break
+		}
+	}
+	if isPath(local) {
+		local = local[strings.LastIndexAny(local, "/?#")+1:]
+	}
+	return local
 }
 
 // isWordRune reports whether r continues an identifier. Japanese, Chinese and
