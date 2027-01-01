@@ -270,7 +270,13 @@ build-go: ## Build Go binary for development
 	  ./src/backend
 	@echo "$(GREEN)✅ Go binary built at build/kiji-proxy (version $(VERSION))$(NC)"
 
-build-go-embed: ## Build PRODUCTION Go binary with embedded UI + model (-tags embed)
+MODEL_PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
+.PHONY: stage-mdeberta
+stage-mdeberta: ## Verify and stage the pinned FP32 model for go:embed
+	@rm -rf src/backend/model/mdeberta
+	@$(MODEL_PYTHON) src/scripts/prepare_mdeberta.py src/backend/model/mdeberta
+
+build-go-embed: stage-mdeberta ## Build PRODUCTION Go binary with embedded UI + model (-tags embed)
 	@echo "$(BLUE)Building production Go binary (embedded UI + model)...$(NC)"
 	@echo "$(BLUE)  → Building frontend (webpack production)...$(NC)"
 	@cd src/frontend && npm run build:electron
@@ -281,8 +287,6 @@ build-go-embed: ## Build PRODUCTION Go binary with embedded UI + model (-tags em
 	@echo "$(BLUE)  → Staging embed assets into src/backend/ (go:embed can't use ../ paths)...$(NC)"
 	@rm -rf src/backend/frontend/dist && mkdir -p src/backend/frontend/dist
 	@cp -R src/frontend/dist/. src/backend/frontend/dist/
-	@rm -rf src/backend/model/quantized && mkdir -p src/backend/model/quantized
-	@cp -R model/quantized/. src/backend/model/quantized/
 	@echo "$(BLUE)  → Compiling with -tags embed...$(NC)"
 	@mkdir -p build src/frontend/resources
 	@CGO_ENABLED=1 \

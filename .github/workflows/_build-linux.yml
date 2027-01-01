@@ -31,6 +31,8 @@ jobs:
             gzip \
             jq \
             make \
+            python3.11 \
+            python3.11-pip \
             nodejs \
             npm \
             tar \
@@ -42,7 +44,6 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          lfs: true
           fetch-depth: 0
 
       - name: Mark Repository as Safe for Git
@@ -68,14 +69,6 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: ".nvmrc"
-
-      - name: Cache LFS objects
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .git/lfs
-          key: lfs-${{ runner.os }}-almalinux9-${{ hashFiles('.gitattributes') }}
-          restore-keys: |
-            lfs-${{ runner.os }}-almalinux9-
 
       - name: Extract dependency versions
         id: deps
@@ -109,8 +102,10 @@ jobs:
         id: version
         uses: ./.github/actions/extract-version
 
-      - name: Verify Git LFS Files
-        uses: ./.github/actions/verify-lfs-model
+      - name: Install model staging dependencies
+        run: |
+          python3.11 -m venv .venv
+          .venv/bin/python -m pip install huggingface_hub==0.36.2
 
       - name: Build Linux Binary
         run: |

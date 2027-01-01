@@ -228,10 +228,12 @@ if [ -f /tmp/kiji-verify.log ]; then
         "tokenizer_config.json"
         "label_mappings.json"
         "model.onnx"
+        "inventory.json"
+        "crf_transitions.json"
     )
 
     for file in "${TOKENIZER_FILES[@]}"; do
-        if grep -q "Extracted:.*$file" /tmp/kiji-verify.log; then
+        if grep -Eq "(Extracted:|Up to date, not rewritten:).*$file" /tmp/kiji-verify.log; then
             echo -e "${GREEN}✓${NC} $file"
             ((++CHECKS_PASSED))
         else
@@ -244,19 +246,19 @@ if [ -f /tmp/kiji-verify.log ]; then
     echo ""
     echo -e "${BLUE}🔍 Checking extracted files on disk...${NC}"
 
-    if [ -d "model/quantized" ]; then
+    if [ -d "model/mdeberta-v615a" ]; then
         for file in "${TOKENIZER_FILES[@]}"; do
-            if [ -f "model/quantized/$file" ]; then
-                SIZE=$(stat -c%s "model/quantized/$file" 2>/dev/null || stat -f%z "model/quantized/$file" 2>/dev/null || echo "unknown")
-                echo -e "${GREEN}✓${NC} model/quantized/$file (size: $SIZE bytes)"
+            if [ -f "model/mdeberta-v615a/$file" ]; then
+                SIZE=$(stat -c%s "model/mdeberta-v615a/$file" 2>/dev/null || stat -f%z "model/mdeberta-v615a/$file" 2>/dev/null || echo "unknown")
+                echo -e "${GREEN}✓${NC} model/mdeberta-v615a/$file (size: $SIZE bytes)"
                 ((++CHECKS_PASSED))
             else
-                echo -e "${RED}✗${NC} model/quantized/$file (not found on disk)"
+                echo -e "${RED}✗${NC} model/mdeberta-v615a/$file (not found on disk)"
                 ((++CHECKS_FAILED))
             fi
         done
     else
-        echo -e "${RED}✗${NC} model/quantized directory not created"
+        echo -e "${RED}✗${NC} model/mdeberta-v615a directory not created"
         ((++CHECKS_FAILED))
     fi
 
@@ -330,8 +332,8 @@ else
     echo -e "${RED}❌ Verification failed. Please check the errors above.${NC}"
     echo ""
     echo "Common issues:"
-    echo "  • Model files not embedded: Ensure Git LFS pulled the model"
-    echo "  • Tokenizer files missing: Check that model/quantized/ was copied to src/backend/"
+    echo "  • Model files not embedded: Run make stage-mdeberta"
+    echo "  • Tokenizer files missing: Check src/backend/model/mdeberta/"
     echo "  • Build tags missing: Ensure -tags embed was used during build"
     echo ""
     echo "Build log available at: /tmp/kiji-verify.log"

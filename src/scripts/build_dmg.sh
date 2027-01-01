@@ -50,9 +50,6 @@ if [ -d "src/frontend/resources/pii_onnx_model" ]; then
     echo "✅ Removed old pii_onnx_model directory"
 fi
 
-# Keep model.onnx: it is the parity-checked production model the app loads.
-echo "✅ Keeping unquantized model.onnx for packaging"
-
 echo ""
 echo "📦 Step 1: Setting up Python environment and dependencies..."
 echo "-----------------------------------------------------------"
@@ -75,6 +72,10 @@ else
     # Install onnxruntime if not already installed
     echo "Installing Python dependencies with uv..."
     uv pip install onnxruntime==1.24.2
+fi
+
+if [ -z "${KIJI_MODEL_SNAPSHOT:-}" ]; then
+    uv pip install huggingface_hub==0.36.2
 fi
 
 echo ""
@@ -163,76 +164,16 @@ echo "---------------------------------------"
 cd "$PROJECT_ROOT"
 
 echo ""
-echo "📦 Step 6: Verifying LFS files are downloaded..."
-echo "-----------------------------------------------"
-
-# Check if model file exists
-if [ ! -f "model/quantized/model.onnx" ]; then
-    echo "❌ Model file not found: model/quantized/model.onnx"
-    echo "Available files in model/quantized/:"
-    ls -la model/quantized/ || echo "Directory not found"
-    exit 1
-fi
-
-# Check file size to ensure it's not an LFS pointer
-if command -v stat >/dev/null 2>&1; then
-    MODEL_SIZE=$(stat -f%z "model/quantized/model.onnx" 2>/dev/null || stat -c%s "model/quantized/model.onnx" 2>/dev/null || echo "0")
-else
-    MODEL_SIZE=$(wc -c < "model/quantized/model.onnx" 2>/dev/null || echo "0")
-fi
-
-echo "Model file size: ${MODEL_SIZE} bytes"
-
-if [ "$MODEL_SIZE" -lt 1000 ]; then
-    echo "❌ Model file appears to be an LFS pointer file (too small: ${MODEL_SIZE} bytes)"
-    echo "File contents (first 10 lines):"
-    head -10 "model/quantized/model.onnx"
-    echo ""
-    echo "Attempting to fix by pulling LFS files again..."
-
-    if command -v git >/dev/null 2>&1; then
-        git lfs pull --include="model/quantized/*" || echo "⚠️  git lfs pull failed"
-
-        # Re-check after pull
-        NEW_SIZE=$(stat -f%z "model/quantized/model.onnx" 2>/dev/null || stat -c%s "model/quantized/model.onnx" 2>/dev/null || wc -c < "model/quantized/model.onnx" 2>/dev/null || echo "0")
-        if [ "$NEW_SIZE" -lt 1000 ]; then
-            echo "❌ Still appears to be LFS pointer after explicit pull. LFS download failed."
-            exit 1
-        else
-            echo "✅ Fixed! Model file is now ${NEW_SIZE} bytes"
-        fi
-    else
-        echo "❌ Git not available, cannot pull LFS files"
-        exit 1
-    fi
-else
-    echo "✅ Model file appears to be the actual binary (${MODEL_SIZE} bytes)"
-fi
-
-# Verify other critical model files
-echo "Verifying other model files..."
-for file in tokenizer.json spm.model label_mappings.json model_manifest.json; do
-    if [ -f "model/quantized/$file" ]; then
-        size=$(stat -f%z "model/quantized/$file" 2>/dev/null || stat -c%s "model/quantized/$file" 2>/dev/null || wc -c < "model/quantized/$file" 2>/dev/null || echo "0")
-        echo "✅ $file: ${size} bytes"
-    else
-        echo "⚠️  Missing: $file"
-    fi
-done
-
-echo ""
 echo "📦 Step 7-8: Building embedded Go binary (UI + model)..."
 echo "--------------------------------------------------------"
 
 # Single source of truth for the embedded backend binary: `make build-go-embed`
-# builds the frontend, stages src/frontend/dist + model/quantized into
+# builds the frontend, stages src/frontend/dist + the verified mDeBERTa export into
 # src/backend/ for //go:embed (Go embed can't use ../ paths), compiles with
 # `-tags embed`, and copies the binary into src/frontend/resources/. The same
 # target backs `npm run electron:pack`, so the DMG/CI build and local packing
 # can never diverge on the embed step (the root cause of the white-screen bug).
 #
-# NOTE: model LFS verification (Step 6 above) must run before this so the staged
-# model files are the real binaries, not LFS pointers.
 make build-go-embed
 
 if [ $? -ne 0 ]; then
@@ -286,29 +227,8 @@ else
     echo "⚠️  ONNX library not found at build/libonnxruntime.1.24.2.dylib"
 fi
 
-# Copy model files to quantized directory (matches what Go binary expects after extraction)
-# NOTE: Since files are embedded in Go binary, we only need ONE copy in resources
-if [ -d "model/quantized" ]; then
-    mkdir -p src/frontend/resources/model/quantized
-
-    if command -v rsync >/dev/null 2>&1; then
-        rsync -a --delete model/quantized/ src/frontend/resources/model/quantized/
-        echo "✅ Model files synced to resources/model/quantized/ (rsync)"
-    else
-        mkdir -p src/frontend/resources/model/quantized
-        find model/quantized -type f -exec cp {} src/frontend/resources/model/quantized/ \;
-        echo "✅ Model files copied to resources/model/quantized/"
-    fi
-
-    # Remove duplicate quantized directory - not needed since we have model/quantized
-    # This saves 64MB of duplicate files
-    if [ -d "src/frontend/resources/quantized" ]; then
-        rm -rf src/frontend/resources/quantized
-        echo "✅ Removed duplicate quantized directory (saves ~64MB)"
-    fi
-else
-    echo "❌ Model directory not found: model/quantized"
-fi
+# Discard stale copies from previous builds. The binary embeds the only model.
+rm -rf src/frontend/resources/model/quantized src/frontend/resources/quantized
 
 # Final cleanup: Remove any pii_onnx_model directories that shouldn't be there
 if [ -d "src/frontend/resources/pii_onnx_model" ]; then
@@ -319,11 +239,6 @@ fi
 # Verify files were copied correctly
 echo "Contents of src/frontend/resources/:"
 ls -la src/frontend/resources/ || echo "Directory listing failed"
-
-if [ -d "src/frontend/resources/model/quantized" ]; then
-    echo "Contents of src/frontend/resources/model/quantized/:"
-    ls -la src/frontend/resources/model/quantized/ || echo "Model directory listing failed"
-fi
 
 echo ""
 echo "📦 Step 10: Packaging Electron app (DMG)..."

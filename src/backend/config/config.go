@@ -128,6 +128,7 @@ func (c *MappingExpirationConfig) UnmarshalJSON(data []byte) error {
 
 // Config holds all configuration for the PII proxy service
 type Config struct {
+	EmbeddedMDeBERTa          bool `json:"-"` // Set only after embedded extraction.
 	mappingExpirationExplicit bool
 	MappingExpiration         MappingExpirationConfig `json:"mapping_expiration"`
 	Providers                 ProvidersConfig         `json:"providers"`

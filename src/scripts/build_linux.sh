@@ -169,11 +169,7 @@ echo ""
 echo "📦 Step 3: Copying model files for embedding..."
 echo "-----------------------------------------------"
 
-# Copy model files to backend for embedding
-echo "Copying model files to backend..."
-rm -rf src/backend/model/quantized
-mkdir -p src/backend/model
-cp -r model/quantized src/backend/model/
+make stage-mdeberta
 echo "✅ Model files copied to backend"
 
 echo ""
@@ -260,7 +256,7 @@ PACKAGE_DIR="${RELEASE_DIR}/${PACKAGE_NAME}"
 # Create package directory structure
 mkdir -p "$PACKAGE_DIR/bin"
 mkdir -p "$PACKAGE_DIR/lib"
-mkdir -p "$PACKAGE_DIR/model/quantized"
+mkdir -p "$PACKAGE_DIR/model"
 
 # Copy binary
 cp "${BUILD_DIR}/${BINARY_NAME}" "$PACKAGE_DIR/bin/"

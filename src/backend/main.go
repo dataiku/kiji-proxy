@@ -125,6 +125,9 @@ func run(configPath *string) error {
 		// Extract model files to temporary directory for ONNX runtime
 		log.Printf("Extracting embedded model files into %s ...", embeddedModelDir)
 		err := extractEmbeddedModelFiles(modelFiles, embeddedModelDir)
+		if err != nil && embeddedMDeBERTa {
+			return fmt.Errorf("extract embedded mDeBERTa: %w", err)
+		}
 		if err != nil {
 			log.Printf("Warning: Failed to extract model files: %v", err)
 			log.Println("Falling back to file system model files")
@@ -140,6 +143,7 @@ func run(configPath *string) error {
 			// ModelManager loads the embedded variant rather than whatever the
 			// (possibly empty) ONNXModelDirectory defaults to.
 			cfg.ONNXModelDirectory = embeddedModelDir
+			cfg.EmbeddedMDeBERTa = embeddedMDeBERTa
 		}
 
 		srv, err = server.NewServerWithEmbedded(cfg, uiFiles, modelFiles, version)

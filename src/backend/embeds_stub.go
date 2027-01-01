@@ -15,3 +15,4 @@ var modelFiles embed.FS
 // embeddedModelDir is empty when nothing is embedded. main.go falls back to
 // cfg.ResolveModelDirectory() in this mode.
 const embeddedModelDir = ""
+const embeddedMDeBERTa = false
