@@ -300,6 +300,54 @@ The official Kiji models and training data are published on HuggingFace:
 
 You can use the quantized ONNX model directly with the Kiji app by downloading it and pointing to the directory in Advanced Settings.
 
+### Reproducing the shipped model
+
+Kiji ships mDeBERTa v6.15-A (training step 3,476) in `model/quantized/` through Git LFS. The HuggingFace repositories below are only for reproducing the training and reviewing the dataset.
+
+| Resource | HuggingFace Repo | Revision |
+|----------|-----------------|----------|
+| Training recipe, parent model and evaluation | [`575-lab/kiji-mdeberta-v3-base-pii-v6.15-a`](https://huggingface.co/575-lab/kiji-mdeberta-v3-base-pii-v6.15-a/tree/4d31f3e7ad38c517245cf64f78f9cf6f950de99c) | `4d31f3e7` |
+| Training and validation records | [`575-lab/kiji-pii-v6.15-a`](https://huggingface.co/datasets/575-lab/kiji-pii-v6.15-a/tree/a1a88e2efec9506b2905aadbee1631452021b3d5) | `a1a88e2e` |
+
+If access is restricted, sign in with `hf auth login` first. Run these commands from the repository root.
+
+**Review the dataset.** It has 55,600 training and 1,600 validation records in Label Studio format. The restore script checks them against recorded hashes:
+
+```bash
+hf download 575-lab/kiji-pii-v6.15-a --repo-type dataset \
+  --revision a1a88e2efec9506b2905aadbee1631452021b3d5 --local-dir build/kiji-pii-v6.15-a
+uv run --no-project --with pyarrow python build/kiji-pii-v6.15-a/records.py \
+  restore build/kiji-pii-v6.15-a
+
+uv run python model/dataset/analyze_dataset.py \
+  --samples-dir model/dataset/data_samples/v615a/train
+```
+
+The validation records are in `model/dataset/data_samples/seven_round2/validation`. To look at records in Label Studio, copy them to `model/dataset/data_samples/annotation_samples/` and follow [Reviewing data in Label Studio](#reviewing-data-in-label-studio).
+
+**Reproduce the training.** Follow `reproduction/README.md` in the model repository. It continues from an earlier checkpoint, which is included, and pins the data, code and base model.
+
+**Recreate the shipped ONNX files.** `model.onnx` and `model.onnx.data` are the model repository's `onnx/` export with its 201 weight files packed into one. These commands recreate both files byte for byte:
+
+```bash
+hf download 575-lab/kiji-mdeberta-v3-base-pii-v6.15-a --include "onnx/*" \
+  --revision 4d31f3e7ad38c517245cf64f78f9cf6f950de99c --local-dir build/kiji-v6.15-a
+mkdir -p build/repacked
+uv run --no-project --with onnx==1.20.1 --with protobuf==6.33.4 python - <<'EOF'
+import onnx
+
+onnx.save_model(
+    onnx.load("build/kiji-v6.15-a/onnx/model.onnx"),
+    "build/repacked/model.onnx",
+    save_as_external_data=True,
+    all_tensors_to_one_file=True,
+    location="model.onnx.data",
+    size_threshold=1024,
+)
+EOF
+sha256sum build/repacked/* model/quantized/model.onnx*
+```
+
 ### Upload your model to HuggingFace (optional)
 
 Share your trained model via HuggingFace Hub:
@@ -321,9 +369,9 @@ Once you have a trained model, you can load it into the Kiji desktop app through
 
 ### Model directory requirements
 
-Your model directory must contain these three files:
+Your model directory must contain these files:
 
-- `model_quantized.onnx` - The quantized ONNX model
+- `model.onnx` or `model_quantized.onnx` - The ONNX model. If its weights are in separate files, such as `model.onnx.data`, include those too
 - `tokenizer.json` - The tokenizer configuration
 - `label_mappings.json` - The label-to-ID mappings
 

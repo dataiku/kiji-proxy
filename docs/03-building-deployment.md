@@ -19,13 +19,13 @@ Kiji Privacy Proxy can be built for two platforms with different deployment mode
 
 ### macOS (DMG Package)
 - **Format:** Desktop application with Electron UI
-- **Package:** DMG installer (~400MB)
+- **Package:** DMG installer (~1GB)
 - **Components:** Electron app + Go backend + ML model + libraries
 - **User Interface:** Desktop application with web UI
 
 ### Linux (Standalone Binary)
 - **Format:** Self-contained server binary with embedded web UI
-- **Package:** Tarball (`*.tar.gz`, ~150-200MB) and Debian package
+- **Package:** Tarball (`*.tar.gz`, ~900MB) and Debian package
   (`*.deb`, Debian/Ubuntu) with binary and libraries
 - **Components:** Go backend + embedded web UI + ML model + libraries
 - **User Interface:** Web UI served at http://localhost:8080 (browser; no Electron).
@@ -33,7 +33,7 @@ Kiji Privacy Proxy can be built for two platforms with different deployment mode
 
 Both builds include:
 - Go backend (proxy server + PII detection)
-- Embedded ML model (`model/quantized/model.onnx`)
+- Embedded ML model (`model/quantized/`, mDeBERTa v6.15-A)
 - Embedded tokenizer files (complete set)
 - ONNX Runtime library
 - Static tokenizers library
@@ -46,7 +46,7 @@ Both builds include:
 - **Node.js:** 24.x (24.11.0 or newer)
 - **Rust/Cargo:** Latest stable
 - **Git LFS:** For model files
-- **Disk Space:** 2GB free
+- **Disk Space:** 10GB free
 
 ### Platform-Specific
 
@@ -71,10 +71,20 @@ git lfs version     # >= 2.0
 # Check CGO
 go env CGO_ENABLED  # Should be 1
 
-# Pull model files
+# Pull the model files and check them against model_manifest.json
 git lfs pull
-ls -lh model/quantized/model.onnx  # Should be a real model file, not a small LFS pointer
+./src/scripts/verify_model.sh
 ```
+
+### Embedded Model
+
+Packaged builds embed `model/quantized/`, which comes from Git LFS. `make stage-model` checks every file against `model_manifest.json` before copying the model into the build, so an unfetched LFS pointer or mismatched weights stop the build.
+
+At startup, Kiji extracts the model to `model/quantized` in its data directory: `~/Library/Application Support/Kiji Privacy Proxy` on macOS, and `$KIJI_DATA_PATH` or `~/.kiji-proxy` on Linux. With ONNX enabled, a packaged build exits if it can't load its model, and it also uses structured detection and dynamic padding (see [Masking Controls](08-masking-controls.md#onnx-padding)). If you load another model from Settings and it fails, Kiji keeps using the current one.
+
+This doesn't apply when you start the binary with `-config`. That is a development mode, which loads the model and web UI from disk instead of using the embedded ones.
+
+To reproduce the training or review the dataset, see [Reproducing the shipped model](07-customizing-pii-model.md#reproducing-the-shipped-model).
 
 ## Build Architecture
 
@@ -190,10 +200,8 @@ rm -rf src/backend/frontend
 mkdir -p src/backend/frontend
 cp -r src/frontend/dist src/backend/frontend/
 
-# Copy model files
-rm -rf src/backend/model
-mkdir -p src/backend/model
-cp -r model/quantized src/backend/model/
+# Check the model files and copy them for embedding
+make stage-model
 ```
 
 **6. Build Go Binary:**
@@ -329,10 +337,8 @@ rm -rf src/backend/frontend/dist
 mkdir -p src/backend/frontend/dist
 cp -r src/frontend/dist/* src/backend/frontend/dist/
 
-# Copy model files (ONNX model + all tokenizer files)
-rm -rf src/backend/model/quantized
-mkdir -p src/backend/model
-cp -r model/quantized src/backend/model/
+# Check the model files and copy them for embedding
+make stage-model
 ```
 
 **Note:** The Linux binary embeds and serves the web UI at http://localhost:8080.
@@ -484,23 +490,19 @@ curl http://localhost:8080/api/version
 Using `-ldflags="-s -w"` reduces binary size by 20-30MB:
 
 ```bash
-# Without stripping: ~90MB
+# Without stripping
 go build -o kiji-proxy ./src/backend
 
-# With stripping: ~60MB
+# With stripping
 go build -ldflags="-s -w" -o kiji-proxy ./src/backend
 ```
 
 - `-s` - Omit symbol table and debug info
 - `-w` - Omit DWARF symbol table
 
-### Model Quantization
+### Model Size
 
-The build uses a quantized model for smaller size:
-
-- **Original:** `model/trained/model.onnx` (249MB)
-- **Quantized:** `model/quantized/model.onnx` (63MB)
-- **Savings:** 186MB (75% reduction)
+The embedded model is a full-precision (FP32) export of about 1.1GB. `model.onnx` holds only the graph, and `model.onnx.data` holds the weights, so always replace both together. Keeping the weights in their own file also roughly halves peak memory compared with a single large `model.onnx`.
 
 ### DMG Compression
 
@@ -720,18 +722,15 @@ open "/Applications/Kiji Privacy Proxy.app"
 
 ### Git LFS Issues
 
-**Problem:** Model file is too small (LFS pointer)
+**Problem:** A model file is missing, incomplete or still an LFS pointer
 
 ```bash
-# Check size
-ls -lh model/quantized/model.onnx
-# Should be a real model file, not a few hundred bytes (an unfetched LFS pointer)
-
 # Solution: Pull LFS files
+git lfs install
 git lfs pull
 
-# Verify
-git lfs ls-files
+# Check every file against model_manifest.json
+./src/scripts/verify_model.sh
 ```
 
 ### ONNX Runtime Not Found
@@ -803,7 +802,7 @@ ln -sf ../../../node_modules/electron-builder node_modules/electron-builder
 
 ### Binary Too Small
 
-**Problem:** Binary is <20MB (missing embedded files)
+**Problem:** Binary is under 100MB (missing embedded files)
 
 ```bash
 # Verify files were copied
@@ -815,7 +814,7 @@ CGO_ENABLED=1 go build -tags embed ...
 
 # Check binary size
 ls -lh build/kiji-proxy
-# Should be 60-90MB
+# Should be about 1.1GB
 ```
 
 ### Runtime Library Not Found (Linux)
@@ -839,15 +838,15 @@ sudo ldconfig
 
 | Component | Size | Notes |
 |-----------|------|-------|
-| Go binary (macOS) | 60-90MB | Embedded UI + model |
-| Go binary (Linux) | 55-85MB | Embedded model only |
+| Go binary (macOS) | ~1.1GB | Embedded UI + model |
+| Go binary (Linux) | ~1.1GB | Embedded UI + model |
 | libonnxruntime (macOS) | 26MB | Dynamic library |
 | libonnxruntime (Linux) | 24MB | Shared library |
 | libtokenizers.a | 15MB | Static (in binary) |
-| model/quantized/model.onnx | 63MB | ML model |
+| model/quantized/ | ~1.1GB | ML model (Git LFS) |
 | Frontend dist | 2-5MB | React bundle |
-| **Total DMG** | **~400MB** | macOS package |
-| **Total Tarball** | **~150-200MB** | Linux package |
+| **Total DMG** | **~1GB** | macOS package |
+| **Total Tarball** | **~900MB** | Linux package |
 
 ## Next Steps
 

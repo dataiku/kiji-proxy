@@ -110,12 +110,12 @@ All other credentials live in environments — see §2. No PATs are required any
 
 ## 4. Git LFS
 
-`release.yml` (build-dmg, build-linux) and any workflow that touches `model/quantized/model.onnx` **require Git LFS** to be enabled on the repository.
+`release.yml` (build-dmg, build-linux) and any workflow that embeds `model/quantized/` **require Git LFS** to be enabled on the repository.
 
 - **Settings → General → Features → Git LFS** must be on.
 - Checkouts use `actions/checkout@v6` with `lfs: true` and explicitly run `git lfs pull` before building.
-- A size-check step fails the build if `model/quantized/model.onnx` is still a pointer file (<1000 bytes).
-- LFS bandwidth/storage quotas apply — forks must enable LFS billing or the builds will fail with rate-limit errors.
+- `src/scripts/verify_model.sh` fails the build if any model file is still a pointer or doesn't match its checksum in `model_manifest.json`.
+- The model is about 1.1 GB, and each build job downloads it. LFS bandwidth/storage quotas apply — forks must enable LFS billing or the builds will fail with rate-limit errors.
 
 ---
 

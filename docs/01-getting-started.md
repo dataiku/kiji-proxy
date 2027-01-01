@@ -96,7 +96,7 @@ The standalone backend runs as a headless server. Configure via environment vari
 
 **System Requirements:**
 - macOS 10.13 or later
-- 500MB free disk space
+- 3GB free disk space
 - Intel or Apple Silicon processor
 
 **Installation Steps:**
@@ -177,7 +177,7 @@ sudo networksetup -setautoproxystate "Wi-Fi" off
 
 **System Requirements:**
 - Linux kernel 3.10+
-- 200MB free disk space
+- 3GB free disk space
 - x86_64 architecture
 - GCC runtime libraries (usually pre-installed)
 
@@ -206,7 +206,8 @@ sudo systemctl enable --now kiji-privacy-proxy
 sudo systemctl status kiji-privacy-proxy
 ```
 
-To uninstall: `sudo dpkg -r kiji-privacy-proxy`.
+To uninstall: `sudo dpkg -r kiji-privacy-proxy`. This leaves the service's data in
+`/var/lib/kiji-proxy`, including the extracted model (about 1.1 GB).
 
 **Manual Install (other distros — tarball):**
 
@@ -663,8 +664,8 @@ export PROXY_PORT=:8081
 ```
 
 **"Model files not found"**
-- Ensure Git LFS pulled the files: `git lfs pull`
-- Check file size: `ls -lh model/quantized/model_quantized.onnx` (should be ~63MB)
+- Fetch the files with Git LFS: `git lfs pull`
+- Check them against the manifest: `./src/scripts/verify_model.sh`
 
 **"Permission denied"**
 ```bash

@@ -714,9 +714,8 @@ Alternatively, use `config.development.json`:
 # Pull LFS files
 git lfs pull
 
-# Verify size
-ls -lh model/quantized/model_quantized.onnx
-# Should be ~63MB, not a few hundred bytes
+# Check every file against model_manifest.json
+./src/scripts/verify_model.sh
 ```
 
 ### "Tokenizers library not found"
