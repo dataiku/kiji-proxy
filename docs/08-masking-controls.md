@@ -252,7 +252,7 @@ By default every type is masked. Kiji stores your choice as an *exclusion list* 
 
 ## ONNX padding
 
-Packaged mDeBERTa builds use dynamic padding by default. Set `ONNX_DYNAMIC_PADDING=false` to force 512 tokens. For a filesystem model that supports variable sequence lengths, set `ONNX_DYNAMIC_PADDING=true` in the backend environment and restart Kiji. Short inputs then use their actual token count. Longer messages still use overlapping windows of up to 512 tokens.
+Packaged builds use dynamic padding by default. Set `ONNX_DYNAMIC_PADDING=false` to force 512 tokens. For a filesystem model that supports variable sequence lengths, set `ONNX_DYNAMIC_PADDING=true` in the backend environment and restart Kiji. Short inputs then use their actual token count. Longer messages still use overlapping windows of up to 512 tokens.
 
 If a shorter inference fails, Kiji retries at 512 tokens. A successful retry keeps that detector at 512 until it reloads. This option leaves model selection and confidence thresholds unchanged.
 
@@ -262,7 +262,7 @@ If a shorter inference fails, Kiji retries at 512 tokens. A successful retry kee
 
 Overlapping enabled detections are masked across their full combined extent, including nested and crossing matches. Adjacent matches remain separate. Profile exclusions apply before merging, so disabling a label cannot hide another enabled match.
 
-Packaged builds run structured rules for email addresses, payment cards and IBANs alongside the embedded mDeBERTa model. Filesystem builds default to `["onnx", "regex"]`. To add these rules across all profiles in a filesystem build, set the top-level `detectors` field in your proxy configuration and restart Kiji.
+Packaged builds run structured rules for email addresses, payment cards and IBANs alongside the embedded model. Filesystem builds default to `["onnx", "regex"]`. To add these rules across all profiles in a filesystem build, set the top-level `detectors` field in your proxy configuration and restart Kiji.
 
 ```json
 {"detectors": ["onnx", "regex", "structured"]}

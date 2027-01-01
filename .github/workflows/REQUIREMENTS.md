@@ -108,9 +108,14 @@ All other credentials live in environments — see §2. No PATs are required any
 
 ---
 
-## 4. Embedded model
+## 4. Git LFS
 
-Release jobs stage the pinned FP32 mDeBERTa export from Hugging Face and verify all 210 files. They require anonymous access to the approved revision. While the repository is restricted, keep distribution disabled and use an authorized local snapshot for testing. Do not add private model credentials to public builds.
+`release.yml` (build-dmg, build-linux) and any workflow that embeds `model/quantized/` **require Git LFS** to be enabled on the repository. No Hugging Face access or credentials are needed.
+
+- **Settings → General → Features → Git LFS** must be on.
+- Checkouts use `actions/checkout@v6` with `lfs: true` and explicitly run `git lfs pull` before building.
+- `src/scripts/verify_model.sh` fails the build if any model file is still a pointer or doesn't match its checksum in `model_manifest.json`.
+- The model is about 1.1 GB, and each build job downloads it. LFS bandwidth/storage quotas apply — forks must enable LFS billing or the builds will fail with rate-limit errors.
 
 ---
 
@@ -246,7 +251,7 @@ Edit the template in-repo to change cask metadata (description, zap paths, depen
 
 - [ ] Enable Actions (Settings → Actions → General)
 - [ ] Set workflow permissions to read/write and allow PR creation
-- [ ] Confirm redistribution approval and anonymous read access to the pinned model
+- [ ] Enable Git LFS and confirm bandwidth quota
 - [ ] Create labels: `release`, `dependencies`, `github-actions`, `javascript`, `go`
 - [ ] Create `DMG Build Environment` with the 5 Apple secrets and maintainer-approval rule (only if you need signed macOS builds)
 - [ ] Configure branch protection on `main` with the status checks listed above

@@ -652,8 +652,8 @@ export PROXY_PORT=:8081
 ```
 
 **"Model files not found"**
-- Ensure Git LFS pulled the files: `git lfs pull`
-- Check file size: `ls -lh model/quantized/model_quantized.onnx` (should be ~63MB)
+- Fetch the files with Git LFS: `git lfs pull`
+- Check them against the manifest: `./src/scripts/verify_model.sh`
 
 **"Permission denied"**
 ```bash
